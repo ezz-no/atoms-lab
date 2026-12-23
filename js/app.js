@@ -1,4 +1,4 @@
-import * as forge from './forge.js';
+import * as catalog from './catalog.js';
 import * as store from './store.js';
 import * as llm from './llm.js';
 import {
@@ -17,17 +17,17 @@ const I18N = {
     heroEyebrow: 'AI APP BUILDER · RUNS IN YOUR BROWSER',
     heroTitleA: 'Ideas in.',
     heroTitleB: 'Apps out.',
-    heroSub: 'Describe an app in plain language. An agent plans it, writes the code, shows a live preview and keeps iterating with you — no setup, no backend, no login.',
+    heroSub: 'Describe an app in plain language. An agent plans it, writes the code, shows a live preview and keeps iterating with you — no backend, no login. Connect your OpenCode model once and build real apps.',
     homePromptPh: 'Describe the app you want to build…',
     startBtn: 'Build app',
     tplSection: 'START FROM A TEMPLATE',
     step1Title: 'Describe',
     step1Body: 'Say what you want in your own words — app type, features, style.',
     step2Title: 'Watch the agent',
-    step2Body: 'See the plan, generated files and validation checks happen live.',
+    step2Body: 'See the model call, generated files and validation checks happen live.',
     step3Title: 'Iterate & share',
     step3Body: 'Refine with follow-ups, roll back versions and share a link — all client-side.',
-    homeFoot: 'Static site · localStorage persistence · optional bring-your-own model',
+    homeFoot: 'Static site · localStorage persistence · powered by OpenCode / OpenAI-compatible models',
     tabChat: 'Chat',
     tabPreview: 'Preview',
     tabCode: 'Code',
@@ -42,7 +42,7 @@ const I18N = {
     shareErrorTitle: 'This share link looks broken',
     shareErrorSub: 'Ask for a fresh link, or head back and build your own app.',
     goHome: 'Open Atoms Lab',
-    providerOffline: 'Offline engine',
+    providerNone: 'Model not configured',
     providerLLM: 'Model · {model}',
     projectEmpty: 'Your apps will appear here.',
     untitled: 'Untitled app',
@@ -50,43 +50,23 @@ const I18N = {
     traceTitle: 'Agent trace',
     traceRunning: 'Agent is working…',
     steps: 'steps',
-    stepAnalyze: 'Understand request',
-    stepWriteHtml: 'Write index.html',
-    stepWriteCss: 'Write styles.css',
-    stepWriteJs: 'Write app.js',
-    stepValidate: 'Validate & build preview',
+    stepPrepare: 'Prepare request',
     stepModel: 'Call model',
-    stepParse: 'Parse model response',
-    stepFallback: 'Fall back to offline engine',
+    stepWrite: 'Write {path}',
+    stepValidate: 'Validate & build preview',
     checksPassed: '{passed}/{total} checks passed',
-    offlineNotUnderstood: 'I could not match that change with the offline engine. Try a feature (add search, add priorities, add tags, add stats), a style (editorial, playful, glass, cyber, dark) or a color — or connect a model in Settings for open-ended edits.',
-    versionN: 'Version {n}',
-    current: 'Current',
-    useVersion: 'Preview this version',
-    versionRestored: 'Switched to version {n}',
-    projectDeleted: 'Project deleted',
-    deleteProjectConfirm: 'Delete this project and all of its versions?',
-    shareModalTitle: 'Share this app',
-    shareModalDesc: 'The app is compressed and encoded into the link itself — no server, no account. Anyone with the link can preview it and remix it into their own workspace.',
-    sharePacking: 'Packing the app into a link…',
-    shareLinkLabel: 'Share link',
-    copyLink: 'Copy link',
-    openLink: 'Open link',
-    linkCopied: 'Link copied to clipboard',
+    modelNotConfiguredShort: 'Configure a model API key in Settings first',
+    modelNotConfigured: 'No model is configured yet. Open Settings → Generation engine, choose OpenCode (Volcano Engine Agent Plan) or another OpenAI-compatible provider, and paste your API key. No code is generated until a real model responds.',
+    modelErrorTitle: 'The model call failed — no version was created.',
     settingsTitle: 'Settings',
-    settingsDesc: 'Atoms Lab works fully offline with a built-in deterministic engine. Optionally connect an OpenAI-compatible model for open-ended changes; the key is sent directly from your browser to the endpoint you choose.',
+    settingsDesc: 'Atoms Lab generates every app through a real model. OpenCode (Volcano Engine Agent Plan) is the default provider; any OpenAI-compatible endpoint works too. Your API key is sent directly from this browser to the endpoint you choose.',
     engineLabel: 'GENERATION ENGINE',
     providerLabel: 'Provider',
-    optOffline: 'Offline engine only (no key needed)',
-    optOpenai: 'OpenAI',
-    optDeepseek: 'DeepSeek',
-    optOpenrouter: 'OpenRouter',
-    optCustom: 'Custom (OpenAI-compatible)',
     baseUrlLabel: 'Base URL',
     modelLabel: 'Model',
     apiKeyLabel: 'API Key',
-    apiKeyPh: 'sk-… (stored locally only)',
-    keyNote: 'The API key stays in this browser’s localStorage and is sent directly to the endpoint above. For a public deployment, proxy requests server-side instead.',
+    apiKeyPh: 'paste your API key (stored locally only)',
+    keyNote: 'The API key stays in this browser’s localStorage and is sent directly to the endpoint above. Make sure your provider subscription is active. For a public deployment, proxy requests server-side instead.',
     save: 'Save',
     clearKey: 'Clear key',
     saved: 'Settings saved',
@@ -100,21 +80,21 @@ const I18N = {
     importInvalid: 'That file is not a valid Atoms Lab backup',
     importDone: 'Backup imported',
     aboutTitle: 'How Atoms Lab works',
-    aboutIntro: 'Atoms Lab is a fully client-side app builder. Everything below runs in your browser tab — no backend, no login, and it works when hosted as static files such as GitHub Pages.',
+    aboutIntro: 'Atoms Lab is a fully client-side AI app builder. Everything below runs in your browser tab — no backend, no login, and it works when hosted as static files such as GitHub Pages.',
     aboutSteps: [
-      ['Understand', 'Your prompt is parsed into an app kind, feature flags, style, accent color and interface language.'],
-      ['Generate', 'The built-in offline engine composes a complete multi-file app (HTML/CSS/JS) from modular blueprints. Or connect a model and it writes the files for open-ended requests.'],
-      ['Validate', 'Files are checked for document structure, CSS brace balance, JavaScript syntax and external dependencies before preview.'],
+      ['Configure a model', 'Choose OpenCode (Volcano Engine Agent Plan) or any OpenAI-compatible endpoint in Settings and paste your API key. The key never leaves your browser except to that endpoint.'],
+      ['Generate', 'Your prompt plus any current files are sent to the model, which returns a complete multi-file app as JSON (index.html, styles.css, app.js). Nothing is produced by templates or hardcoded rules.'],
+      ['Validate', 'Returned files are checked for document structure, CSS brace balance, JavaScript syntax and external dependencies before preview.'],
       ['Preview', 'The app runs in a sandboxed iframe. Generated apps keep their own data in localStorage, so state survives reloads and new versions.'],
-      ['Iterate, version & share', 'Every follow-up creates a version you can switch back to. Share links encode the whole app into the URL fragment; export downloads a standalone HTML file.'],
+      ['Iterate, version & share', 'Every follow-up sends the full current files back to the model and creates a version you can switch back to. Share links encode the whole app into the URL fragment; export downloads a standalone HTML file.'],
     ],
-    aboutFooter: 'Persistence: localStorage · Sharing: URL-encoded payload · Optional LLM: bring your own OpenAI-compatible endpoint.',
+    aboutFooter: 'Persistence: localStorage · Sharing: URL-encoded payload · Generation: OpenCode / OpenAI-compatible model API.',
     aboutClose: 'Got it',
     remixed: 'Remixed into your workspace',
     storageFull: 'Browser storage is full — export a backup and delete old projects.',
     exported: 'Exported standalone HTML',
-    generationError: 'Something went wrong while generating. Please try again.',
-    saveBtn: 'Save',
+    generationError: 'The model failed to generate an app. Check Settings for details.',
+    validationWarning: 'Validation warnings: ',
     languageLabel: '中',
   },
   zh: {
@@ -128,22 +108,22 @@ const I18N = {
     heroEyebrow: 'AI 应用构建器 · 全程在浏览器完成',
     heroTitleA: '说出想法，',
     heroTitleB: '应用即刻成型。',
-    heroSub: '用自然语言描述你的应用。智能体负责规划、编写代码、实时预览，并和你一起持续迭代——无需配置、无需后端、无需登录。',
+    heroSub: '用自然语言描述你的应用，由真实大模型规划、编写代码、实时预览，并和你一起持续迭代——无需后端、无需登录。在设置里接入 OpenCode 模型即可开始。',
     homePromptPh: '描述你想做的应用，例如：一个支持标签和搜索的极简任务清单',
     startBtn: '开始生成',
     tplSection: '从模板开始',
     step1Title: '描述想法',
     step1Body: '用自己的话说明应用类型、需要的功能和喜欢的风格。',
     step2Title: '观看生成',
-    step2Body: '实时查看智能体的分析、生成文件与校验过程。',
+    step2Body: '实时查看模型调用、生成的文件与校验过程。',
     step3Title: '迭代与分享',
     step3Body: '继续对话修改、随时回退版本，还能用链接分享——全部在浏览器完成。',
-    homeFoot: '纯静态站点 · localStorage 持久化 · 可选自带模型',
+    homeFoot: '纯静态站点 · localStorage 持久化 · 由 OpenCode / OpenAI 兼容模型驱动',
     tabChat: '对话',
     tabPreview: '预览',
     tabCode: '代码',
     tabHistory: '版本',
-    composerPh: '继续描述修改，例如：加上搜索、换成暗色主题、试试杂志风',
+    composerPh: '继续描述修改，例如：加上搜索、换成暗色主题、优化手机端布局',
     composerHint: 'Enter 发送 · Shift+Enter 换行',
     previewEmptyTitle: '还没有可预览的内容',
     previewEmptySub: '描述一个应用，智能体会在这里生成它。',
@@ -153,7 +133,7 @@ const I18N = {
     shareErrorTitle: '这个分享链接似乎无法解析',
     shareErrorSub: '请向对方索要新的链接，或者返回自己动手做一个应用。',
     goHome: '打开 Atoms Lab',
-    providerOffline: '内置离线引擎',
+    providerNone: '未配置模型',
     providerLLM: '模型 · {model}',
     projectEmpty: '你的应用会出现在这里。',
     untitled: '未命名应用',
@@ -161,43 +141,23 @@ const I18N = {
     traceTitle: '智能体执行过程',
     traceRunning: '智能体正在工作…',
     steps: '步',
-    stepAnalyze: '理解需求',
-    stepWriteHtml: '编写 index.html',
-    stepWriteCss: '编写 styles.css',
-    stepWriteJs: '编写 app.js',
-    stepValidate: '校验代码并构建预览',
+    stepPrepare: '准备请求',
     stepModel: '调用模型',
-    stepParse: '解析模型输出',
-    stepFallback: '回退到离线引擎',
+    stepWrite: '写入 {path}',
+    stepValidate: '校验代码并构建预览',
     checksPassed: '通过 {passed}/{total} 项检查',
-    offlineNotUnderstood: '内置离线引擎暂时没有识别到这条修改指令。可以试试：新增功能（加上搜索、加上优先级、加上标签、加上统计）、切换风格（杂志风、活泼、玻璃拟态、赛博、暗色）、更换主色，或者改成其他应用类型。也可以在「设置」里接入模型来处理更自由的需求。',
-    versionN: '版本 {n}',
-    current: '当前版本',
-    useVersion: '切换到此版本',
-    versionRestored: '已切换到版本 {n}',
-    projectDeleted: '项目已删除',
-    deleteProjectConfirm: '确定删除这个项目及其所有版本吗？',
-    shareModalTitle: '分享这个应用',
-    shareModalDesc: '应用会被压缩并编码进链接本身——不需要服务器或账号。拿到链接的人可以直接预览，也可以一键复刻到自己的工作区。',
-    sharePacking: '正在把应用打包进链接…',
-    shareLinkLabel: '分享链接',
-    copyLink: '复制链接',
-    openLink: '打开链接',
-    linkCopied: '链接已复制',
+    modelNotConfiguredShort: '请先在设置里配置模型 API Key',
+    modelNotConfigured: '还没有配置模型。请打开「设置 → 生成引擎」，选择 OpenCode（火山引擎 Agent Plan）或其他 OpenAI 兼容服务商，并填入 API Key。只有真实模型返回后才会生成应用，没有本地假生成。',
+    modelErrorTitle: '模型调用失败，未生成新版本。',
     settingsTitle: '设置',
-    settingsDesc: 'Atoms Lab 默认使用内置的确定性离线引擎，无需任何密钥即可完整运行。也可以选填一个 OpenAI 兼容模型来处理更开放的修改需求；密钥只保存在本地浏览器，并直接发送到你配置的接口。',
+    settingsDesc: 'Atoms Lab 的每个应用都由真实大模型生成。默认服务商为 OpenCode（火山引擎 Agent Plan），也支持任意 OpenAI 兼容接口；API Key 仅从当前浏览器直连你配置的端点。',
     engineLabel: '生成引擎',
     providerLabel: '服务商',
-    optOffline: '仅离线引擎（无需密钥）',
-    optOpenai: 'OpenAI',
-    optDeepseek: 'DeepSeek',
-    optOpenrouter: 'OpenRouter',
-    optCustom: '自定义（OpenAI 兼容）',
     baseUrlLabel: '接口地址 Base URL',
     modelLabel: '模型 Model',
     apiKeyLabel: 'API Key',
-    apiKeyPh: 'sk-…（仅保存在本地）',
-    keyNote: 'API Key 保存在当前浏览器的 localStorage 中，并直接发送到你上方配置的接口。公开部署时建议改走服务端代理。',
+    apiKeyPh: '粘贴你的 API Key（仅保存在本地）',
+    keyNote: 'API Key 保存在当前浏览器的 localStorage 中，并直接发送到上方接口。请确保服务商订阅有效；公开部署时建议改走服务端代理。',
     save: '保存',
     clearKey: '清除密钥',
     saved: '设置已保存',
@@ -211,21 +171,21 @@ const I18N = {
     importInvalid: '该文件不是有效的 Atoms Lab 备份',
     importDone: '备份已导入',
     aboutTitle: 'Atoms Lab 如何工作',
-    aboutIntro: 'Atoms Lab 是一个完全运行在浏览器里的应用构建器。下面每一步都发生在你的浏览器标签页内——没有后端、无需登录，作为静态站点（如 GitHub Pages）托管即可使用。',
+    aboutIntro: 'Atoms Lab 是一个完全运行在浏览器里的 AI 应用构建器。下面每一步都发生在你的浏览器标签页内——没有后端、无需登录，作为静态站点（如 GitHub Pages）托管即可使用。',
     aboutSteps: [
-      ['理解需求', '把你的描述解析为应用类型、功能开关、视觉风格、主色和界面语言。'],
-      ['生成应用', '内置离线引擎从模块化蓝图拼装出完整的多文件应用（HTML/CSS/JS）；也可以接入模型，由模型为更开放的请求编写文件。'],
-      ['校验代码', '预览前检查文档结构、CSS 花括号配对、JavaScript 语法以及是否依赖外部网络。'],
+      ['配置模型', '在「设置 → 生成引擎」中选择 OpenCode（火山引擎 Agent Plan）或其他 OpenAI 兼容接口，填入 API Key。密钥只保存在本地，除目标接口外不会发往别处。'],
+      ['真实生成', '把你的描述（迭代时还包括当前全部文件）发给模型，由模型返回完整的多文件应用 JSON（index.html / styles.css / app.js）。没有任何模板拼装或硬编码生成。'],
+      ['代码校验', '预览前检查文档结构、CSS 花括号配对、JavaScript 语法以及是否依赖外部网络。'],
       ['实时预览', '应用运行在沙盒 iframe 中；生成的应用会把自身数据保存到 localStorage，刷新或切换版本后仍然保留。'],
-      ['迭代、版本与分享', '每次追问都会生成新版本，可随时回退。分享链接会把整个应用编码进 URL；导出可下载单文件 HTML。'],
+      ['迭代、版本与分享', '每次追问都会把当前文件回传给模型并生成新版本，可随时回退。分享链接会把整个应用编码进 URL；导出可下载单文件 HTML。'],
     ],
-    aboutFooter: '持久化：localStorage · 分享：URL 编码载荷 · 可选模型：自带 OpenAI 兼容接口。',
+    aboutFooter: '持久化：localStorage · 分享：URL 编码载荷 · 生成：OpenCode / OpenAI 兼容模型接口。',
     aboutClose: '知道了',
     remixed: '已复刻到你的工作区',
     storageFull: '浏览器存储空间已满——请导出备份并删除旧项目。',
     exported: '已导出单文件 HTML',
-    generationError: '生成过程中出现了一点问题，请重试。',
-    saveBtn: '保存',
+    generationError: '模型生成失败，请到设置中检查配置与错误信息。',
+    validationWarning: '校验存在告警：',
     languageLabel: 'EN',
   },
 };
@@ -254,9 +214,7 @@ function t(key, vars) {
   if (s === undefined) s = key;
   if (typeof s !== 'string') return s;
   if (vars) {
-    for (const k of Object.keys(vars)) {
-      s = s.split('{' + k + '}').join(String(vars[k]));
-    }
+    for (const k of Object.keys(vars)) s = s.split('{' + k + '}').join(String(vars[k]));
   }
   return s;
 }
@@ -282,10 +240,9 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
-/* ---------------- theme & i18n ---------------- */
 function applyTheme(theme) {
   const mode = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', mode);
@@ -295,29 +252,26 @@ function applyTheme(theme) {
 
 function applyStaticI18n() {
   $$('[data-i18n]').forEach((el) => {
-    const key = el.getAttribute('data-i18n');
-    el.textContent = t(key);
+    el.textContent = t(el.getAttribute('data-i18n'));
   });
   $$('[data-i18n-ph]').forEach((el) => {
-    const key = el.getAttribute('data-i18n-ph');
-    el.setAttribute('placeholder', t(key));
+    el.setAttribute('placeholder', t(el.getAttribute('data-i18n-ph')));
   });
   document.documentElement.setAttribute('lang', state.uiLang === 'zh' ? 'zh-CN' : 'en');
   $('#lang-label').textContent = t('languageLabel');
   document.title = state.uiLang === 'zh' ? 'Atoms Lab — 说出想法，应用即刻成型' : 'Atoms Lab — Ideas in, apps out';
 }
 
-/* ---------------- sidebar ---------------- */
 function renderProvider() {
   const configured = llm.llmConfigured(state.settings);
   const label = $('#provider-label');
   const dot = $('#provider-dot');
   if (configured) {
     label.textContent = t('providerLLM', { model: state.settings.llm.model });
-    dot.classList.add('llm');
+    dot.className = 'status-dot llm';
   } else {
-    label.textContent = t('providerOffline');
-    dot.classList.remove('llm');
+    label.textContent = t('providerNone');
+    dot.className = 'status-dot warn';
   }
 }
 
@@ -331,26 +285,20 @@ function renderSidebar() {
   } else {
     list.innerHTML = projects.map((p) => {
       const latest = p.versions[p.versions.length - 1];
-      const spec = latest && latest.spec;
-      const meta = forge.kindMeta(spec ? spec.kind : 'todo');
-      const mark = meta.mark;
-      const color = (spec && spec.color) || meta.color;
-      const vcount = p.versions.length;
-      const active = p.id === state.currentId ? ' on' : '';
+      const color = (latest && latest.spec && latest.spec.color) || '#e2542c';
       const running = state.runs.has(p.id);
       const title = p.title || t('untitled');
-      return `<div class="project-item${active}" data-id="${p.id}">
-        <span class="pi-mark" style="--pi-color:${color}">${mark}</span>
+      return `<div class="project-item${p.id === state.currentId ? ' on' : ''}" data-id="${p.id}">
+        <span class="pi-mark" style="--pi-color:${escapeHtml(color)}">◈</span>
         <div class="pi-body" data-open="${p.id}">
           <div class="pi-title">${escapeHtml(title)}</div>
-          <div class="pi-meta">${running ? '◌ ' + escapeHtml(t('traceRunning')) : 'v' + vcount + ' · ' + escapeHtml(formatRelative(p.updatedAt, state.uiLang))}</div>
+          <div class="pi-meta">${running ? '◌ ' + escapeHtml(t('traceRunning')) : 'v' + p.versions.length + ' · ' + escapeHtml(formatRelative(p.updatedAt, state.uiLang))}</div>
         </div>
         <button type="button" class="pi-del" data-del="${p.id}" aria-label="Delete">×</button>
       </div>`;
     }).join('');
   }
-  const tplList = $('#template-list');
-  tplList.innerHTML = forge.TEMPLATES.map((x) => {
+  $('#template-list').innerHTML = catalog.TEMPLATES.map((x) => {
     const name = x.name[state.uiLang] || x.name.en;
     const desc = x.desc[state.uiLang] || x.desc.en;
     return `<button type="button" class="template-item" data-tpl="${x.id}">
@@ -361,8 +309,7 @@ function renderSidebar() {
 }
 
 function renderTemplates() {
-  const grid = $('#home-templates');
-  grid.innerHTML = forge.TEMPLATES.map((x) => {
+  $('#home-templates').innerHTML = catalog.TEMPLATES.map((x) => {
     const name = x.name[state.uiLang] || x.name.en;
     const desc = x.desc[state.uiLang] || x.desc.en;
     return `<button type="button" class="ht-card" data-tpl="${x.id}" style="--ht-color:${x.color}">
@@ -375,9 +322,8 @@ function renderTemplates() {
 
 function renderQuickPrompts() {
   const ids = ['todo', 'habit', 'expense', 'landing'];
-  const wrap = $('#home-quick');
-  wrap.innerHTML = ids.map((id) => {
-    const tpl = forge.TEMPLATES.find((x) => x.id === id);
+  $('#home-quick').innerHTML = ids.map((id) => {
+    const tpl = catalog.TEMPLATES.find((x) => x.id === id);
     if (!tpl) return '';
     const prompt = tpl.prompt[state.uiLang] || tpl.prompt.en;
     const label = tpl.name[state.uiLang] || tpl.name.en;
@@ -385,7 +331,6 @@ function renderQuickPrompts() {
   }).join('');
 }
 
-/* ---------------- navigation ---------------- */
 function closeSidebar() {
   document.body.classList.remove('sidebar-open');
 }
@@ -417,7 +362,6 @@ function selectProject(id) {
   state.currentId = id;
   state.share = null;
   state.tab = 'preview';
-  state.device = state.device || 'desktop';
   state.activeFile = 'index.html';
   state.previewKey = null;
   state.mobileView = 'chat';
@@ -436,8 +380,7 @@ function routeFromHash() {
   state.share = null;
   if (hash.startsWith('#p=')) {
     const id = decodeURIComponent(hash.slice(3));
-    const p = store.getProject(state.db, id);
-    if (p) {
+    if (store.getProject(state.db, id)) {
       state.currentId = id;
       state.activeFile = 'index.html';
       state.previewKey = null;
@@ -449,11 +392,18 @@ function routeFromHash() {
   renderAll();
 }
 
-/* ---------------- create & run ---------------- */
+function ensureModelReady() {
+  if (llm.llmConfigured(state.settings)) return true;
+  showToast(t('modelNotConfiguredShort'));
+  openSettingsModal();
+  return false;
+}
+
 async function createAndRun(prompt) {
+  if (!ensureModelReady()) return;
   const text = String(prompt || '').trim();
   if (!text) return;
-  const lang = forge.languageFromPrompt(text);
+  const lang = catalog.languageFromPrompt(text);
   const project = store.createProject(text, lang);
   project.title = '';
   state.db.projects.unshift(project);
@@ -470,25 +420,6 @@ async function createAndRun(prompt) {
   runGeneration(project, text, { mode: 'create' });
 }
 
-function analyzingDetail(spec) {
-  const meta = forge.kindMeta(spec.kind);
-  const langName = spec.lang === 'zh' ? (state.uiLang === 'zh' ? '中文' : 'Chinese') : (state.uiLang === 'zh' ? '英文' : 'English');
-  const kindTitle = (meta.title[state.uiLang] || meta.title.en);
-  const featList = forge.supportedFeatures(spec.kind).filter((k) => spec.features[k]);
-  if (state.uiLang === 'zh') {
-    return `类型：${kindTitle} · 风格：${spec.style} · 主色：${spec.color} · 语言：${langName}` + (featList.length ? ` · 功能：${featList.join('/')}` : '');
-  }
-  return `kind: ${kindTitle} · style: ${spec.style} · accent: ${spec.color} · language: ${langName}` + (featList.length ? ` · features: ${featList.join('/')}` : '');
-}
-
-function stepDetailFromFiles(files, ctxLang) {
-  return files.map((f) => {
-    const lines = f.content.split('\n').length;
-    const kb = (new Blob([f.content]).size / 1024).toFixed(1);
-    return `${f.path} · ${lines} ${ctxLang === 'zh' ? '行' : 'lines'} · ${kb} KB`;
-  }).join(' · ');
-}
-
 function updateRunUi(project) {
   if (state.currentId === project.id) {
     renderMessages(project);
@@ -499,189 +430,112 @@ function updateRunUi(project) {
 }
 
 async function runGeneration(project, prompt, opts) {
-  const mode = opts.mode;
   if (state.runs.has(project.id)) return;
+  if (!ensureModelReady()) return;
+  const mode = opts.mode;
   const prevVersion = store.activeVersion(project);
-
-  let spec;
-  let updateInfo = null;
-  if (mode === 'update' && prevVersion) {
-    const baseSpec = prevVersion.spec || forge.analyzeCreate(prompt);
-    updateInfo = forge.analyzeUpdate(prompt, baseSpec);
-    spec = updateInfo.spec;
-  } else {
-    spec = forge.analyzeCreate(prompt);
-  }
-  const appLang = spec.lang || 'zh';
-  const useLLM = llm.llmConfigured(state.settings);
+  const appLang = mode === 'update' && project.lang ? project.lang : catalog.languageFromPrompt(prompt);
 
   store.addMessage(project, 'user', prompt, null);
   project.updatedAt = Date.now();
   persist();
-
-  if (mode === 'update' && updateInfo && !updateInfo.understood && !useLLM) {
-    store.addMessage(project, 'agent', t('offlineNotUnderstood'), { hint: true });
-    persist();
-    renderSidebar();
-    if (state.currentId === project.id) renderWorkspace();
-    return;
-  }
 
   const run = { projectId: project.id, steps: [], startedAt: Date.now() };
   state.runs.set(project.id, run);
   renderSidebar();
   updateRunUi(project);
 
-  function addStep(id, label) {
+  const addStep = (id, label) => {
     const s = { id, label, detail: '', status: 'pending' };
     run.steps.push(s);
     return s;
-  }
-  async function runStep(step, ms, detail) {
-    step.status = 'running';
-    updateRunUi(project);
-    if (ms) await sleep(ms);
-    if (detail !== undefined) step.detail = detail;
-    step.status = 'done';
-    updateRunUi(project);
-  }
-
-  const stepAnalyze = addStep('analyze', t('stepAnalyze'));
-  const stepModel = useLLM ? addStep('model', t('stepModel')) : null;
-  const stepHtml = addStep('html', t('stepWriteHtml'));
-  const stepCss = addStep('css', t('stepWriteCss'));
-  const stepJs = addStep('js', t('stepWriteJs'));
+  };
+  const stepPrepare = addStep('prepare', t('stepPrepare'));
+  const stepModel = addStep('model', t('stepModel'));
   const stepValidate = addStep('validate', t('stepValidate'));
 
-  let files = null;
-  let summary = '';
-  let plan = [];
-  let source = 'forge';
-  let model = 'Offline engine';
-  let fallbackUsed = false;
-  let fallbackError = '';
-
   try {
-    await runStep(stepAnalyze, 240, mode === 'update' && updateInfo && updateInfo.understood ? updateInfo.summary : analyzingDetail(spec));
+    stepPrepare.status = 'running';
+    updateRunUi(project);
+    await sleep(120);
+    stepPrepare.detail = prevVersion
+      ? `${prevVersion.files.length} files · v${prevVersion.idx} sent as context`
+      : `new app · ${appLang === 'zh' ? 'Chinese' : 'English'}`;
+    stepPrepare.status = 'done';
 
-    if (useLLM) {
-      stepModel.status = 'running';
+    stepModel.status = 'running';
+    stepModel.detail = `${state.settings.llm.model} · ${state.settings.llm.baseUrl}`;
+    updateRunUi(project);
+    const res = await llm.callLLM({
+      settings: state.settings,
+      prompt,
+      prevFiles: prevVersion ? prevVersion.files : null,
+      prevSummary: prevVersion ? prevVersion.summary : '',
+      lang: appLang,
+    });
+    stepModel.detail = `${state.settings.llm.model} · ${res.files.length} files`;
+    stepModel.status = 'done';
+    updateRunUi(project);
+
+    for (const f of res.files) {
+      const st = {
+        id: 'file-' + f.path,
+        label: t('stepWrite', { path: f.path }),
+        detail: `${f.content.split('\n').length} ${state.uiLang === 'zh' ? '行' : 'lines'} · ${(new Blob([f.content]).size / 1024).toFixed(1)} KB`,
+        status: 'running',
+      };
+      run.steps.splice(run.steps.indexOf(stepValidate), 0, st);
       updateRunUi(project);
-      try {
-        const res = await llm.callLLM({
-          settings: state.settings,
-          prompt,
-          prevFiles: prevVersion ? prevVersion.files : null,
-          prevSummary: prevVersion ? prevVersion.summary : '',
-          spec,
-          lang: appLang,
-        });
-        stepModel.detail = `${state.settings.llm.model} · ${res.files.length} files`;
-        stepModel.status = 'done';
-        updateRunUi(project);
-        files = res.files;
-        summary = res.summary || '';
-        plan = res.plan && res.plan.length ? res.plan : forge.buildPlan(spec);
-        source = 'llm';
-        model = state.settings.llm.model;
-        if (res.name && mode === 'create' && (!spec.title || spec.title === forge.kindMeta(spec.kind).title[appLang])) {
-          spec.title = res.name.slice(0, 40);
-        }
-      } catch (err) {
-        stepModel.status = 'error';
-        stepModel.detail = String((err && err.message) || err);
-        updateRunUi(project);
-        fallbackUsed = true;
-        fallbackError = stepModel.detail;
-        const fbStep = { id: 'fallback', label: t('stepFallback'), detail: '', status: 'pending' };
-        run.steps.splice(run.steps.indexOf(stepHtml), 0, fbStep);
-        fbStep.status = 'running';
-        updateRunUi(project);
-        const gen = forge.generateOfflineProject(spec, { projectId: project.id });
-        files = gen.files;
-        summary = (mode === 'update' && updateInfo && updateInfo.understood) ? updateInfo.summary : gen.summary;
-        plan = gen.plan;
-        source = 'forge';
-        model = 'Offline engine';
-        fbStep.detail = 'Offline forge';
-        fbStep.status = 'done';
-        updateRunUi(project);
-      }
-      if (files) {
-        const genFiles = files;
-        for (const [step, path] of [[stepHtml, 'index.html'], [stepCss, 'styles.css'], [stepJs, 'app.js']]) {
-          const f = genFiles.find((x) => x.path === path);
-          step.status = f ? 'done' : 'done';
-          step.detail = f ? (f.content.split('\n').length + (state.uiLang === 'zh' ? ' 行' : ' lines')) : '—';
-          updateRunUi(project);
-        }
-      }
-    } else {
-      const gen = forge.generateOfflineProject(spec, { projectId: project.id });
-      files = gen.files;
-      summary = (mode === 'update' && updateInfo && updateInfo.understood) ? updateInfo.summary : gen.summary;
-      plan = gen.plan;
-      const html = files.find((f) => f.path === 'index.html');
-      const css = files.find((f) => f.path === 'styles.css');
-      const js = files.find((f) => f.path === 'app.js');
-      const fmt = (f) => f ? `${f.content.split('\n').length} ${state.uiLang === 'zh' ? '行' : 'lines'} · ${(new Blob([f.content]).size / 1024).toFixed(1)} KB` : '—';
-      await runStep(stepHtml, 240, fmt(html));
-      await runStep(stepCss, 210, fmt(css));
-      await runStep(stepJs, 220, fmt(js));
+      await sleep(70);
+      st.status = 'done';
+      updateRunUi(project);
     }
 
-    // validate
-    const validation = forge.validateFiles(files);
+    const validation = catalog.validateFiles(res.files);
     stepValidate.status = 'running';
     updateRunUi(project);
-    await sleep(180);
+    await sleep(140);
     let vDetail = t('checksPassed', { passed: validation.passed, total: validation.total });
-    if (!validation.ok) {
-      const failed = validation.checks.filter((c) => !c.ok).map((c) => (c.label[state.uiLang] || c.label.en)).join(', ');
-      vDetail += ' · ' + failed;
-    }
+    const failed = validation.checks.filter((c) => !c.ok).map((c) => (c.label[state.uiLang] || c.label.en)).join(', ');
+    if (failed) vDetail += ' · ' + failed;
     stepValidate.detail = vDetail;
     stepValidate.status = 'done';
     updateRunUi(project);
 
-    if (!summary) {
-      summary = mode === 'update'
-        ? pickLang(`已完成「${spec.title}」的更新，预览已同步。`, `Updated “${spec.title}”. The preview is in sync.`, appLang)
-        : pickLang(`已生成「${spec.title}」应用，预览已同步。`, `Built “${spec.title}”. The preview is ready.`, appLang);
+    let summary = res.summary || pickLang('已按你的要求生成最新版本，预览已同步。', 'Generated the latest version — the preview is in sync.', appLang);
+    if (failed) {
+      summary += '\n' + pickLang(t('validationWarning') + failed, t('validationWarning') + failed, appLang);
     }
-    if (fallbackUsed) {
-      summary += '\n' + pickLang(
-        `（模型调用失败，已回退到内置离线引擎：${fallbackError}）`,
-        `(Model call failed, so I fell back to the offline engine: ${fallbackError})`,
-        appLang
-      );
-    }
-
     const version = store.appendVersion(project, {
       prompt,
       summary,
-      plan,
-      files,
-      spec,
-      source,
-      model,
+      plan: res.plan,
+      files: res.files,
+      spec: {
+        title: res.name || '',
+        lang: appLang,
+        provider: state.settings.llm.provider,
+        color: state.settings.llm.provider === 'opencode' ? '#e2542c' : '#2563eb',
+      },
+      source: 'llm',
+      model: state.settings.llm.model,
     });
-    const persistedSteps = run.steps.map((s) => ({ label: s.label, detail: s.detail, status: s.status }));
+    if (!version.spec || !version.spec.title) project.title = prompt.trim().slice(0, 28);
+
     store.addMessage(project, 'agent', summary, {
       versionId: version.id,
       idx: version.idx,
-      steps: persistedSteps,
-      plan,
-      source,
-      model,
-      fallbackUsed,
+      steps: run.steps.map((s) => ({ label: s.label, detail: s.detail, status: s.status })),
+      plan: res.plan,
+      source: 'llm',
+      model: state.settings.llm.model,
     });
     state.runs.delete(project.id);
     persist();
     if (state.currentId === project.id) {
       state.tab = 'preview';
       state.previewKey = null;
-      if (typeof window !== 'undefined' && window.innerWidth <= 900) state.mobileView = 'preview';
+      if (window.innerWidth <= 900) state.mobileView = 'preview';
       renderAll();
       const msgs = $('#messages');
       if (msgs) msgs.scrollTop = msgs.scrollHeight;
@@ -690,19 +544,20 @@ async function runGeneration(project, prompt, opts) {
       renderProvider();
     }
   } catch (err) {
-    run.steps.forEach((s) => { if (s.status === 'running') s.status = 'error'; });
-    try {
-      store.addMessage(project, 'agent', t('generationError') + (err && err.message ? ' ' + err.message : ''), { hint: true });
-      persist();
-    } catch (e) {}
+    stepModel.status = 'error';
+    stepModel.detail = String((err && err.message) || err);
     state.runs.delete(project.id);
+    store.addMessage(project, 'agent', t('modelErrorTitle') + '\n' + stepModel.detail, {
+      error: true,
+      steps: run.steps.map((s) => ({ label: s.label, detail: s.detail, status: s.status })),
+    });
+    persist();
     if (state.currentId === project.id) renderWorkspace();
     renderSidebar();
     showToast(t('generationError'));
   }
 }
 
-/* ---------------- messages ---------------- */
 function inlineMd(text) {
   return escapeHtml(text)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -721,7 +576,7 @@ function mdLite(text) {
       continue;
     }
     if (inUl) { html += '</ul>'; inUl = false; }
-    if (!line) { continue; }
+    if (!line) continue;
     html += '<p>' + inlineMd(line) + '</p>';
   }
   if (inUl) html += '</ul>';
@@ -749,7 +604,7 @@ function renderAgentMessage(m) {
   let trace = '';
   if (meta.steps && meta.steps.length) {
     trace = `<details class="trace">
-      <summary><span class="trace-summary-dot"></span>${escapeHtml(t('traceTitle'))} · ${meta.steps.length} ${escapeHtml(t('steps'))}</summary>
+      <summary><span class="trace-summary-dot${meta.error ? ' error' : ''}"></span>${escapeHtml(t('traceTitle'))} · ${meta.steps.length} ${escapeHtml(t('steps'))}</summary>
       <div class="trace-steps">${stepsHtml(meta.steps)}</div>
     </details>`;
   }
@@ -764,7 +619,7 @@ function renderAgentMessage(m) {
   </div>`;
 }
 
-function renderRunBlock(project, run) {
+function renderRunBlock(run) {
   return `<div class="msg agent">
     <div class="agent-avatar">◉</div>
     <div class="agent-body">
@@ -785,26 +640,23 @@ function renderMessages(project) {
   const nearBottom = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 140;
   let html = '';
   for (const m of project.messages) {
-    if (m.role === 'user') {
-      html += `<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`;
-    } else {
-      html += renderAgentMessage(m);
-    }
+    if (m.role === 'user') html += `<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`;
+    else html += renderAgentMessage(m);
   }
   const run = state.runs.get(project.id);
-  if (run) html += renderRunBlock(project, run);
+  if (run) html += renderRunBlock(run);
   wrap.innerHTML = html;
   if (nearBottom || run) wrap.scrollTop = wrap.scrollHeight;
 }
 
-/* ---------------- chips & composer ---------------- */
 function renderChips(project, version) {
   const wrap = $('#chips');
   if (!wrap) return;
-  if (!version || !version.spec) { wrap.innerHTML = ''; return; }
-  const chips = forge.suggestionsFor(version.spec);
+  if (!version) { wrap.innerHTML = ''; return; }
   const running = state.runs.has(project.id);
-  wrap.innerHTML = chips.map((c) => `<button type="button" class="chip-btn" data-prompt="${escapeHtml(c.prompt)}" ${running ? 'disabled' : ''}>${escapeHtml(c.label)}</button>`).join('');
+  wrap.innerHTML = catalog.suggestionsFor(project.lang || state.uiLang).map((c) =>
+    `<button type="button" class="chip-btn" data-prompt="${escapeHtml(c.prompt)}" ${running ? 'disabled' : ''}>${escapeHtml(c.label)}</button>`
+  ).join('');
 }
 
 function updateBusyUi(project) {
@@ -818,11 +670,9 @@ function updateBusyUi(project) {
 
 function autoGrow(el) {
   el.style.height = 'auto';
-  const h = Math.min(el.scrollHeight, 120);
-  el.style.height = Math.max(22, h) + 'px';
+  el.style.height = Math.max(22, Math.min(el.scrollHeight, 120)) + 'px';
 }
 
-/* ---------------- preview & code ---------------- */
 function renderPreview(project, version) {
   const frame = $('#preview-frame');
   const empty = $('#preview-empty');
@@ -842,7 +692,7 @@ function renderPreview(project, version) {
   if (state.previewKey !== version.id) {
     state.previewKey = version.id;
     try {
-      frame.srcdoc = forge.combineFiles(version.files);
+      frame.srcdoc = catalog.combineFiles(version.files);
     } catch (err) {
       frame.srcdoc = '<!doctype html><html><body style="font-family:sans-serif;padding:24px">Preview failed to build.</body></html>';
     }
@@ -883,11 +733,7 @@ function highlightLine(line, lang) {
     for (let i = 1; i < m.length; i++) {
       if (m[i] !== undefined) { gi = i - 1; break; }
     }
-    if (gi >= 0) {
-      out += '<span class="tok-' + patterns[gi][0] + '">' + escapeHtml(m[0]) + '</span>';
-    } else {
-      out += escapeHtml(m[0]);
-    }
+    out += gi >= 0 ? '<span class="tok-' + patterns[gi][0] + '">' + escapeHtml(m[0]) + '</span>' : escapeHtml(m[0]);
     last = m.index + m[0].length;
     if (m[0].length === 0) re.lastIndex++;
   }
@@ -898,8 +744,9 @@ function highlightLine(line, lang) {
 function highlightLines(code, path) {
   const ext = String(path || '').split('.').pop().toLowerCase();
   const lang = ext === 'html' || ext === 'htm' ? 'html' : ext === 'css' ? 'css' : 'js';
-  const lines = String(code || '').split('\n');
-  return lines.map((line) => '<div class="code-line"><code>' + (line ? highlightLine(line, lang) : '') + '</code></div>').join('');
+  return String(code || '').split('\n')
+    .map((line) => '<div class="code-line"><code>' + (line ? highlightLine(line, lang) : '') + '</code></div>')
+    .join('');
 }
 
 function renderCode(project, version) {
@@ -912,7 +759,7 @@ function renderCode(project, version) {
     return;
   }
   const files = version.files;
-  let current = files.find((f) => f.path === state.activeFile) || files[0];
+  const current = files.find((f) => f.path === state.activeFile) || files[0];
   state.activeFile = current.path;
   tabsEl.innerHTML = files.map((f) => `<button type="button" class="file-tab${f.path === current.path ? ' on' : ''}" data-file="${escapeHtml(f.path)}">${escapeHtml(f.path)}</button>`).join('');
   codeEl.innerHTML = highlightLines(current.content, current.path);
@@ -930,21 +777,18 @@ function renderHistory(project) {
   }
   wrap.innerHTML = versions.map((v) => {
     const active = v.id === project.activeVersionId;
-    const meta = v.spec ? forge.kindMeta(v.spec.kind) : null;
-    const kindTitle = meta ? (meta.title[state.uiLang] || meta.title.en) : '';
     return `<div class="version-item${active ? ' active' : ''}">
       <div class="ver-idx">v${v.idx}</div>
       <div class="version-body">
         <div class="ver-title">
           <span>${escapeHtml(t('versionN', { n: v.idx }))}</span>
           ${active ? `<span class="badge">${escapeHtml(t('current'))}</span>` : ''}
-          ${kindTitle ? `<span class="badge muted">${escapeHtml(kindTitle)}</span>` : ''}
         </div>
         <div class="ver-prompt">${escapeHtml(v.prompt || '')}</div>
         ${v.summary ? `<div class="ver-summary">${escapeHtml(v.summary)}</div>` : ''}
         <div class="ver-meta">
           <span>${escapeHtml(formatDate(v.createdAt, state.uiLang))}</span>
-          <span>${escapeHtml(v.model || 'Offline engine')}</span>
+          <span>${escapeHtml(v.model || 'LLM')}</span>
           <span>${v.files.length} files</span>
         </div>
       </div>
@@ -978,9 +822,7 @@ function renderWorkspace() {
   const badge = $('#top-badge');
   if (version) {
     badge.hidden = false;
-    const meta = version.spec ? forge.kindMeta(version.spec.kind) : forge.kindMeta('todo');
-    const kindTitle = meta ? (meta.title[state.uiLang] || meta.title.en) : '';
-    badge.textContent = 'v' + version.idx + (kindTitle ? ' · ' + kindTitle : '');
+    badge.textContent = 'v' + version.idx + (version.model ? ' · ' + String(version.model).slice(0, 26) : '');
   } else {
     badge.hidden = true;
   }
@@ -1024,7 +866,6 @@ function renderAll() {
   }
 }
 
-/* ---------------- modals ---------------- */
 function openModal(html) {
   const root = $('#modal-root');
   root.innerHTML = `<div class="modal-overlay" data-overlay><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
@@ -1049,7 +890,7 @@ function openAboutModal() {
     </div>
     <p class="modal-desc">${escapeHtml(t('aboutIntro'))}</p>
     <div class="about-diagram">
-      <span>Prompt</span><em>→</em><span>Plan</span><em>→</em><span>Files</span><em>→</em><span>Validate</span><em>→</em><span>Preview</span><em>→</em><span>Version</span><em>→</em><span>Share</span>
+      <span>Prompt</span><em>→</em><span>Model</span><em>→</em><span>Files</span><em>→</em><span>Validate</span><em>→</em><span>Preview</span><em>→</em><span>Version</span><em>→</em><span>Share</span>
     </div>
     <ol class="about-list">
       ${steps.map((s) => `<li><b>${escapeHtml(s[0])}</b> — ${escapeHtml(s[1])}</li>`).join('')}
@@ -1062,6 +903,7 @@ function openAboutModal() {
 
 function guessProvider(baseUrl) {
   const b = String(baseUrl || '');
+  if (b.indexOf('volces.com') !== -1 || b.indexOf('api/plan/v3') !== -1) return 'opencode';
   if (b.indexOf('deepseek') !== -1) return 'deepseek';
   if (b.indexOf('openrouter') !== -1) return 'openrouter';
   if (b.indexOf('api.openai.com') !== -1) return 'openai';
@@ -1069,8 +911,13 @@ function guessProvider(baseUrl) {
 }
 
 function openSettingsModal() {
-  const llmSettings = state.settings.llm || { baseUrl: '', model: '', apiKey: '' };
-  const provider = llmSettings.apiKey ? guessProvider(llmSettings.baseUrl) : 'offline';
+  const cfg = state.settings.llm || {};
+  const provider = cfg.provider || (cfg.apiKey ? guessProvider(cfg.baseUrl) : 'opencode');
+  const options = Object.keys(llm.PROVIDERS).map((id) => {
+    const p = llm.PROVIDERS[id];
+    const name = p.name[state.uiLang] || p.name.en;
+    return `<option value="${id}"${provider === id ? ' selected' : ''}>${escapeHtml(name)}</option>`;
+  }).join('');
   const html = `
     <div class="modal-head">
       <h2>${escapeHtml(t('settingsTitle'))}</h2>
@@ -1079,24 +926,19 @@ function openSettingsModal() {
     <p class="modal-desc">${escapeHtml(t('settingsDesc'))}</p>
     <div class="modal-label">${escapeHtml(t('engineLabel'))}</div>
     <label class="field">${escapeHtml(t('providerLabel'))}
-      <select id="set-provider" class="input">
-        <option value="offline"${provider === 'offline' ? ' selected' : ''}>${escapeHtml(t('optOffline'))}</option>
-        <option value="openai"${provider === 'openai' ? ' selected' : ''}>${escapeHtml(t('optOpenai'))}</option>
-        <option value="deepseek"${provider === 'deepseek' ? ' selected' : ''}>${escapeHtml(t('optDeepseek'))}</option>
-        <option value="openrouter"${provider === 'openrouter' ? ' selected' : ''}>${escapeHtml(t('optOpenrouter'))}</option>
-        <option value="custom"${provider === 'custom' ? ' selected' : ''}>${escapeHtml(t('optCustom'))}</option>
-      </select>
+      <select id="set-provider" class="input">${options}</select>
     </label>
     <div class="settings-grid">
       <label class="field">${escapeHtml(t('baseUrlLabel'))}
-        <input id="set-base" class="input" placeholder="https://api.openai.com/v1" value="${escapeHtml(llmSettings.baseUrl || '')}" autocomplete="off">
+        <input id="set-base" class="input" placeholder="https://ark.cn-beijing.volces.com/api/plan/v3" value="${escapeHtml(cfg.baseUrl || '')}" autocomplete="off">
       </label>
       <label class="field">${escapeHtml(t('modelLabel'))}
-        <input id="set-model" class="input" placeholder="gpt-4o-mini" value="${escapeHtml(llmSettings.model || '')}" autocomplete="off">
+        <input id="set-model" class="input" list="model-presets" placeholder="deepseek-v4-1-flash" value="${escapeHtml(cfg.model || '')}" autocomplete="off">
+        <datalist id="model-presets"></datalist>
       </label>
     </div>
     <label class="field">${escapeHtml(t('apiKeyLabel'))}
-      <input id="set-key" class="input" type="password" placeholder="${escapeHtml(t('apiKeyPh'))}" value="${escapeHtml(llmSettings.apiKey || '')}" autocomplete="off">
+      <input id="set-key" class="input" type="password" placeholder="${escapeHtml(t('apiKeyPh'))}" value="${escapeHtml(cfg.apiKey || '')}" autocomplete="off">
     </label>
     <span class="key-note">${escapeHtml(t('keyNote'))}</span>
     <div class="modal-actions">
@@ -1118,45 +960,27 @@ function openSettingsModal() {
   const baseEl = $('#set-base');
   const modelEl = $('#set-model');
   const keyEl = $('#set-key');
+  const datalist = $('#model-presets');
 
   function applyProvider(p, resetFields) {
-    const presets = {
-      openai: ['https://api.openai.com/v1', 'gpt-4o-mini'],
-      deepseek: ['https://api.deepseek.com/v1', 'deepseek-chat'],
-      openrouter: ['https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'],
-    };
-    if (p === 'offline') {
-      baseEl.disabled = true;
-      modelEl.disabled = true;
-      keyEl.disabled = true;
-      return;
-    }
-    baseEl.disabled = false;
-    modelEl.disabled = false;
-    keyEl.disabled = false;
-    if (resetFields && presets[p]) {
-      baseEl.value = presets[p][0];
-      modelEl.value = presets[p][1];
+    const preset = llm.PROVIDERS[p] || llm.PROVIDERS.custom;
+    datalist.innerHTML = preset.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+    if (p === 'custom') return;
+    if (resetFields) {
+      baseEl.value = preset.baseUrl;
+      modelEl.value = preset.model;
     }
   }
   applyProvider(provider, false);
   providerSel.addEventListener('change', () => applyProvider(providerSel.value, true));
-  $('#set-clear').addEventListener('click', () => {
-    keyEl.value = '';
-    providerSel.value = 'offline';
-    applyProvider('offline', false);
-  });
+  $('#set-clear').addEventListener('click', () => { keyEl.value = ''; });
   $('#set-save').addEventListener('click', () => {
-    const p = providerSel.value;
-    if (p === 'offline') {
-      state.settings.llm = { baseUrl: '', model: '', apiKey: '' };
-    } else {
-      state.settings.llm = {
-        baseUrl: baseEl.value.trim(),
-        model: modelEl.value.trim(),
-        apiKey: keyEl.value.trim(),
-      };
-    }
+    state.settings.llm = {
+      provider: providerSel.value,
+      baseUrl: baseEl.value.trim(),
+      model: modelEl.value.trim(),
+      apiKey: keyEl.value.trim(),
+    };
     store.saveSettings(state.settings);
     closeModal();
     renderProvider();
@@ -1211,7 +1035,6 @@ function openSettingsModal() {
   });
 }
 
-/* ---------------- share modal & view ---------------- */
 async function openShareModal() {
   const project = currentProject();
   if (!project) return;
@@ -1250,9 +1073,7 @@ async function openShareModal() {
       await copyText(url);
       showToast(t('linkCopied'));
     });
-    $('#share-open-btn').addEventListener('click', () => {
-      window.open(url, '_blank', 'noopener');
-    });
+    $('#share-open-btn').addEventListener('click', () => window.open(url, '_blank', 'noopener'));
     const input = $('#share-url-input');
     if (input) input.addEventListener('focus', () => input.select());
   } catch (err) {
@@ -1273,7 +1094,7 @@ async function openSharePayload(payload) {
     const data = await store.decodeShare(payload);
     state.share = { data };
     $('#share-title').textContent = data.title || t('untitled');
-    $('#share-frame').srcdoc = forge.combineFiles(data.files);
+    $('#share-frame').srcdoc = catalog.combineFiles(data.files);
     $('#share-frame').hidden = false;
     $('#share-remix-btn').hidden = false;
   } catch (err) {
@@ -1288,10 +1109,9 @@ async function openSharePayload(payload) {
 function remixCurrentShare() {
   const data = state.share && state.share.data;
   if (!data) return;
-  const lang = (data.spec && data.spec.lang) || forge.languageFromPrompt(data.title || '');
+  const lang = (data.spec && data.spec.lang) || catalog.languageFromPrompt(data.title || '');
   const project = store.createProject(data.title || 'Remixed app', lang);
-  let spec = data.spec;
-  if (!spec) spec = forge.analyzeCreate(data.title || '');
+  const spec = data.spec && typeof data.spec === 'object' ? Object.assign({}, data.spec) : { title: data.title || '', lang };
   spec.title = data.title || spec.title;
   const version = store.appendVersion(project, {
     prompt: data.title || '',
@@ -1319,16 +1139,15 @@ function remixCurrentShare() {
   showToast(t('remixed'));
 }
 
-/* ---------------- event bindings ---------------- */
 function bindEvents() {
   $('#brand-btn').addEventListener('click', navigateHome);
+
   $('#new-project-btn').addEventListener('click', () => {
     closeSidebar();
     navigateHome();
     const input = $('#home-input');
     if (input) setTimeout(() => input.focus(), 40);
   });
-
   $('#menu-btn').addEventListener('click', () => document.body.classList.add('sidebar-open'));
   $('#sidebar-close').addEventListener('click', closeSidebar);
   $('#scrim').addEventListener('click', closeSidebar);
@@ -1356,11 +1175,10 @@ function bindEvents() {
   function onTemplateClick(e) {
     const btn = e.target.closest('[data-tpl]');
     if (!btn) return;
-    const tpl = forge.TEMPLATES.find((x) => x.id === btn.getAttribute('data-tpl'));
+    const tpl = catalog.TEMPLATES.find((x) => x.id === btn.getAttribute('data-tpl'));
     if (!tpl) return;
     closeSidebar();
-    const prompt = tpl.prompt[state.uiLang] || tpl.prompt.en;
-    createAndRun(prompt);
+    createAndRun(tpl.prompt[state.uiLang] || tpl.prompt.en);
   }
   $('#template-list').addEventListener('click', onTemplateClick);
   $('#home-templates').addEventListener('click', onTemplateClick);
@@ -1380,12 +1198,12 @@ function bindEvents() {
     renderAll();
   });
 
-  // home
   const homeInput = $('#home-input');
   const homeSubmit = () => {
     const val = homeInput.value.trim();
     if (!val) { homeInput.focus(); return; }
     homeInput.value = '';
+    homeInput.style.height = '';
     createAndRun(val);
   };
   $('#home-submit').addEventListener('click', homeSubmit);
@@ -1401,7 +1219,6 @@ function bindEvents() {
     homeInput.focus();
   });
 
-  // composer
   const composer = $('#composer-input');
   const sendBtn = $('#send-btn');
   function submitChat() {
@@ -1416,16 +1233,12 @@ function bindEvents() {
   }
   sendBtn.addEventListener('click', submitChat);
   composer.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      submitChat();
-    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitChat(); }
   });
   composer.addEventListener('input', () => {
     autoGrow(composer);
     const project = currentProject();
-    const running = project ? state.runs.has(project.id) : false;
-    sendBtn.disabled = running || !composer.value.trim();
+    sendBtn.disabled = (project ? state.runs.has(project.id) : false) || !composer.value.trim();
   });
   $('#chips').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-prompt]');
@@ -1435,23 +1248,19 @@ function bindEvents() {
     runGeneration(project, btn.getAttribute('data-prompt'), { mode: 'update' });
   });
 
-  // mobile tabs
   $$('.mobile-tabs .mtab').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.mobileView = btn.getAttribute('data-mview');
-      const ws = $('#workspace');
-      ws.dataset.mobileView = state.mobileView;
+      $('#workspace').dataset.mobileView = state.mobileView;
       $$('.mobile-tabs .mtab').forEach((b) => b.classList.toggle('on', b === btn));
     });
   });
 
-  // stage toolbar
   $$('.tab').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.tab = btn.getAttribute('data-tab');
       const project = currentProject();
-      if (!project) return;
-      renderStage(project, store.activeVersion(project));
+      if (project) renderStage(project, store.activeVersion(project));
     });
   });
   $('#device-desktop').addEventListener('click', () => {
@@ -1468,7 +1277,6 @@ function bindEvents() {
     const project = currentProject();
     const version = project && store.activeVersion(project);
     if (!version) return;
-    const frame = $('#preview-frame');
     state.previewKey = null;
     renderPreview(project, version);
     showToast('Preview reloaded');
@@ -1477,13 +1285,10 @@ function bindEvents() {
     const project = currentProject();
     const version = project && store.activeVersion(project);
     if (!version) return;
-    const html = forge.combineFiles(version.files);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    window.open(url, '_blank', 'noopener');
+    const blob = new Blob([catalog.combineFiles(version.files)], { type: 'text/html;charset=utf-8' });
+    window.open(URL.createObjectURL(blob), '_blank', 'noopener');
   });
 
-  // code tabs & copy
   $('#file-tabs').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-file]');
     if (!btn) return;
@@ -1500,19 +1305,16 @@ function bindEvents() {
     await copyText(current.content);
     showToast(t('copied'));
     const btn = $('#copy-code-btn');
-    const original = t('copy');
     btn.textContent = t('copied');
-    setTimeout(() => { btn.textContent = original; }, 1400);
+    setTimeout(() => { btn.textContent = t('copy'); }, 1400);
   });
 
-  // history restore
   $('#version-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-version]');
     if (!btn || btn.disabled) return;
     const project = currentProject();
     if (!project) return;
-    const vid = btn.getAttribute('data-version');
-    if (!store.restoreVersion(project, vid)) return;
+    if (!store.restoreVersion(project, btn.getAttribute('data-version'))) return;
     persist();
     state.tab = 'preview';
     state.previewKey = null;
@@ -1522,18 +1324,15 @@ function bindEvents() {
     if (v) showToast(t('versionRestored', { n: v.idx }));
   });
 
-  // share & export
   $('#share-btn').addEventListener('click', openShareModal);
   $('#export-btn').addEventListener('click', () => {
     const project = currentProject();
     const version = project && store.activeVersion(project);
     if (!version) return;
-    const html = forge.combineFiles(version.files);
-    download(slugify(project.title || 'app') + '.html', html, 'text/html;charset=utf-8');
+    download(slugify(project.title || 'app') + '.html', catalog.combineFiles(version.files), 'text/html;charset=utf-8');
     showToast(t('exported'));
   });
 
-  // share view
   $('#share-remix-btn').addEventListener('click', remixCurrentShare);
   $('#share-home-btn').addEventListener('click', () => {
     state.share = null;
@@ -1541,7 +1340,6 @@ function bindEvents() {
     renderAll();
   });
 
-  // global keys
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if ($('#modal-root').innerHTML) closeModal();
@@ -1551,7 +1349,6 @@ function bindEvents() {
   window.addEventListener('hashchange', routeFromHash);
 }
 
-/* ---------------- init ---------------- */
 function init() {
   state.uiLang = state.settings.uiLang || (String(navigator.language || '').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en');
   applyTheme(state.settings.theme);

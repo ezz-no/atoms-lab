@@ -1,22 +1,68 @@
+export const PROVIDERS = {
+  opencode: {
+    name: { zh: 'OpenCode · 火山引擎 Agent Plan', en: 'OpenCode · Volcano Engine Agent Plan' },
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+    model: 'deepseek-v4-1-flash',
+    models: [
+      'deepseek-v4-1-flash',
+      'deepseek-v4-pro-ga-260813',
+      'deepseek-v4-flash-ga-260731',
+      'doubao-seed-2-1-turbo-260628',
+      'doubao-seed-2-0-lite-260215',
+      'doubao-seed-2-0-mini-260215',
+      'doubao-seed-evolving',
+      'glm-5-3-flash',
+      'glm-5.3',
+      'kimi-k3',
+      'kimi-k2.7-code',
+      'kimi-k2-8-preview',
+      'minimax-m3',
+      'ark-code-latest',
+    ],
+  },
+  openai: {
+    name: { zh: 'OpenAI', en: 'OpenAI' },
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'o4-mini'],
+  },
+  deepseek: {
+    name: { zh: 'DeepSeek', en: 'DeepSeek' },
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+  },
+  openrouter: {
+    name: { zh: 'OpenRouter', en: 'OpenRouter' },
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'openai/gpt-4o-mini',
+    models: ['openai/gpt-4o-mini', 'anthropic/claude-sonnet-4', 'deepseek/deepseek-chat'],
+  },
+  custom: {
+    name: { zh: '自定义（OpenAI 兼容）', en: 'Custom (OpenAI-compatible)' },
+    baseUrl: '',
+    model: '',
+    models: [],
+  },
+};
+
 const SYSTEM_PROMPT = `You are Atoms Lab, an expert product engineer and UI designer.
-You build complete, polished, production-quality web apps as plain static files (no build step, no frameworks, no external CDNs, no network requests).
+You build complete, polished, genuinely working web apps as plain static files (no build step, no frameworks, no external CDNs, no network requests).
 
 Rules:
 - Return ONLY a single valid JSON object, with no markdown fences and no commentary.
 - JSON shape: {"name": string, "summary": string, "plan": string[], "files": [{"path": "index.html"|"styles.css"|"app.js", "content": string}]}
-- Always include index.html; it must link styles.css and app.js using relative paths (<link rel="stylesheet" href="styles.css"> and <script src="app.js"></script>). You may also inline code inside index.html instead, but then omit the extra files.
+- Always include index.html; it must link styles.css and app.js using relative paths (<link rel="stylesheet" href="styles.css"> and <script src="app.js"></script>). You may also inline everything in index.html, but then omit the extra files.
 - Use vanilla HTML, CSS and JavaScript only. No external fonts, images, scripts or APIs. No ES module imports.
+- Implement the user's exact request in full. Do not return placeholders, stubs or canned demos.
 - Make it genuinely interactive with real state and data persistence using localStorage (wrap storage calls in try/catch).
-- Responsive design for desktop and mobile, with light and dark theme support via a [data-theme="dark"] selector and a toggle button.
+- Responsive design for desktop and mobile, with light and dark theme support via a [data-theme="dark"] selector and a visible theme toggle button.
 - High visual craft: clear typography scale, generous spacing, strong hierarchy, thoughtful details, accessible contrast and focus states.
-- All user-facing copy must be in the requested language.
+- All user-facing copy must be in the language of the user's request (Chinese for Chinese prompts, English otherwise).
 - If existing files are provided, apply the requested change and return the FULL updated contents of every file (do not return diffs).
 - Keep the JSON strings properly escaped. Never put unescaped double quotes or raw newlines inside JSON string values.`;
 
-const TARGET_LANG = {
-  zh: 'Chinese (Simplified)',
-  en: 'English',
-};
+const TARGET_LANG = { zh: 'Chinese (Simplified)', en: 'English' };
 
 function extractJson(text) {
   const t = String(text || '').trim();
@@ -51,16 +97,13 @@ export function llmConfigured(settings) {
   return !!(llm && llm.apiKey && llm.baseUrl && llm.model);
 }
 
-export function buildUserPrompt({ prompt, prevFiles, prevSummary, spec, lang }) {
+export function buildUserPrompt({ prompt, prevFiles, prevSummary, lang }) {
   const lines = [];
   lines.push('User request: ' + prompt);
   lines.push('Requested UI language: ' + (TARGET_LANG[lang] || TARGET_LANG.en));
-  if (spec) {
-    lines.push('Detected app kind: ' + spec.kind + '; style hint: ' + (spec.style || 'minimal') + '; accent: ' + (spec.color || ''));
-  }
   if (prevFiles && prevFiles.length) {
     lines.push('');
-    lines.push('Current app files (update them according to the request):');
+    lines.push('Current app files (apply the requested change and return the FULL updated files):');
     for (const f of prevFiles) {
       lines.push('--- FILE: ' + f.path + ' ---');
       lines.push(f.content);
@@ -73,16 +116,16 @@ export function buildUserPrompt({ prompt, prevFiles, prevSummary, spec, lang }) 
   return lines.join('\n');
 }
 
-export async function callLLM({ settings, prompt, prevFiles, prevSummary, spec, lang, signal, onRequest }) {
+export async function callLLM({ settings, prompt, prevFiles, prevSummary, lang, signal, onRequest }) {
   const llm = settings.llm;
   const base = String(llm.baseUrl || '').replace(/\/+$/, '');
   const url = base + '/chat/completions';
   const body = {
     model: llm.model,
-    temperature: 0.5,
+    temperature: 0.4,
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: buildUserPrompt({ prompt, prevFiles, prevSummary, spec, lang }) },
+      { role: 'user', content: buildUserPrompt({ prompt, prevFiles, prevSummary, lang }) },
     ],
   };
   if (onRequest) onRequest({ url, model: llm.model });
@@ -99,11 +142,11 @@ export async function callLLM({ settings, prompt, prevFiles, prevSummary, spec, 
     });
   } catch (err) {
     if (err && err.name === 'AbortError') throw err;
-    throw new Error('Network error or CORS blocked while calling the model endpoint. Check the base URL and that your provider allows browser requests.');
+    throw new Error('Network error or CORS blocked while calling ' + url + '. Check the base URL and that your provider allows browser requests.');
   }
   const text = await res.text();
   if (!res.ok) {
-    let msg = text.slice(0, 300);
+    let msg = text.slice(0, 320);
     try {
       const j = JSON.parse(text);
       msg = (j.error && (j.error.message || j.error)) || msg;

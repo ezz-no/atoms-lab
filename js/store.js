@@ -1,5 +1,5 @@
 import { uid, compressText, decompressText } from './util.js';
-import { combineFiles } from './forge.js';
+import { combineFiles } from './catalog.js';
 
 const DB_KEY = 'atomslab.db.v1';
 const SETTINGS_KEY = 'atomslab.settings.v1';
@@ -25,7 +25,16 @@ export function saveDB(db) {
 }
 
 export function loadSettings() {
-  const defaults = { theme: 'light', uiLang: '', llm: { baseUrl: 'https://api.openai.com/v1', model: '', apiKey: '' } };
+  const defaults = {
+    theme: 'light',
+    uiLang: '',
+    llm: {
+      provider: 'opencode',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+      model: 'deepseek-v4-1-flash',
+      apiKey: '',
+    },
+  };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {

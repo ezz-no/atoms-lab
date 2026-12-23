@@ -291,6 +291,7 @@ button { cursor: pointer; }
 .side-link:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
 .status-dot.llm { background: var(--accent); }
+.status-dot.warn { background: var(--warn); }
 .side-gear { margin-left: auto; color: var(--ink-3); font-size: 11px; }
 
 .scrim {

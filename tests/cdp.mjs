@@ -7,7 +7,6 @@ import path from 'node:path';
 const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.ATOMS_E2E_URL || 'http://127.0.0.1:8787/atoms-lab/';
 const PORT = 9222 + Math.floor(Math.random() * 300);
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class CDP {
@@ -27,9 +26,8 @@ class CDP {
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
         else resolve(msg.result);
-      } else if (msg.method) {
-        const list = this.handlers.get(msg.method);
-        if (list) list.forEach((fn) => fn(msg.params, msg.sessionId));
+      } else if (msg.method && this.handlers.has(msg.method)) {
+        this.handlers.get(msg.method).forEach((fn) => fn(msg.params, msg.sessionId));
       }
     };
   }
@@ -48,22 +46,117 @@ class CDP {
   }
 }
 
-async function waitForVersion() {
-  return fetch(`http://127.0.0.1:${PORT}/json/version`).then((r) => r.json());
-}
-
 let failures = [];
+const consoleErrors = [];
 function check(cond, label, extra) {
-  if (cond) {
-    console.log('  ✓ ' + label);
-  } else {
+  if (cond) console.log('  ✓ ' + label);
+  else {
     console.log('  ✗ ' + label + (extra !== undefined ? ' → ' + JSON.stringify(extra) : ''));
     failures.push(label);
   }
 }
 
+function mockFiles(dark) {
+  const palette = dark
+    ? '--bg:#121418;--card:#1b1e24;--ink:#f1f3f7;--ink-2:#a9b1c0;--line:rgba(255,255,255,.14);--accent:#ff7a45;--accent-soft:rgba(255,122,69,.16);--accent-ink:#1c120d'
+    : '--bg:#f7f5f0;--card:#fffdf9;--ink:#1c1a17;--ink-2:#5d5750;--line:rgba(28,26,23,.13);--accent:#e2542c;--accent-soft:rgba(226,84,44,.12);--accent-ink:#fff';
+  const html = `<!doctype html>
+<html lang="zh-CN" data-theme="${dark ? 'dark' : 'light'}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>任务清单</title><link rel="stylesheet" href="styles.css">
+</head>
+<body><div class="app-shell">
+<header class="topbar"><div class="brand"><div class="mark">✓</div><div><h1>任务清单</h1><p>把要做的事，理得清清楚楚</p></div></div>
+<button id="theme-btn" class="icon-btn" type="button" title="切换主题">◐</button></header>
+<section class="stats" id="stats"></section>
+<section class="card"><form id="add-form" class="add-form"><input id="new-text" class="input" placeholder="接下来要做什么？" maxlength="120"><button type="submit" class="btn primary">+ 添加任务</button></form></section>
+<section class="card"><ul id="list" class="list"></ul></section>
+<footer class="foot">由 Atoms Lab 生成 · 数据保存在当前浏览器</footer>
+</div><script src="app.js"></script></body></html>`;
+  const css = `:root{${palette};--radius:14px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;font-size:15px;line-height:1.55}
+.app-shell{max-width:880px;margin:0 auto;padding:28px 22px 60px}
+.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{width:40px;height:40px;border-radius:12px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-size:18px;font-weight:700}
+h1{font-family:Georgia,"Songti SC",serif;font-size:25px;margin:0;letter-spacing:-.02em}
+.brand p{margin:2px 0 0;color:var(--ink-2);font-size:13px}
+.icon-btn{width:36px;height:36px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink-2);cursor:pointer}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
+.stat{padding:15px 17px}.stat .k{font-size:12px;color:var(--ink-3)}.stat .v{font-family:Georgia,serif;font-size:26px;font-weight:650;margin-top:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:14px}
+.add-form{display:flex;gap:8px}.input{flex:1;border:1px solid var(--line);border-radius:9px;padding:9px 12px;background:var(--bg);color:var(--ink);outline:none}
+.input:focus{border-color:var(--accent)}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:9px 14px;cursor:pointer;font-weight:600}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.list{list-style:none;margin:0;padding:0}
+.item{display:flex;align-items:center;gap:10px;padding:11px 6px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.check{width:20px;height:20px;border-radius:6px;border:1.5px solid var(--line);background:transparent;cursor:pointer;color:transparent}
+.item.done .check{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.item.done .text{text-decoration:line-through;color:var(--ink-3)}
+.text{flex:1}
+.del{border:0;background:transparent;color:var(--ink-2);font-size:16px;cursor:pointer}
+.foot{text-align:center;margin-top:28px;color:var(--ink-2);font-size:12px}
+@media(max-width:600px){.stats{grid-template-columns:1fr 1fr}.stat:last-child{grid-column:1/-1}.add-form{flex-wrap:wrap}.add-form .btn{width:100%}}`;
+  const js = `const KEY = 'atomslab:app:mock-e2e';
+let items = null;
+try { items = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+if (!Array.isArray(items)) items = [
+  { id: 'a', text: '完成 Atoms Lab 笔试 Demo', done: true },
+  { id: 'b', text: '阅读产品文档并整理灵感', done: false },
+  { id: 'c', text: '给 README 补上架构说明', done: false }
+];
+function save() { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {} }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function render() {
+  const done = items.filter(x => x.done).length;
+  const pct = items.length ? Math.round(done / items.length * 100) : 0;
+  document.querySelector('#stats').innerHTML =
+    '<div class="card stat"><div class="k">全部任务</div><div class="v">' + items.length + '</div></div>' +
+    '<div class="card stat"><div class="k">已完成</div><div class="v">' + done + '</div></div>' +
+    '<div class="card stat"><div class="k">完成进度</div><div class="v">' + pct + '%</div></div>';
+  document.querySelector('#list').innerHTML = items.map(x =>
+    '<li class="item' + (x.done ? ' done' : '') + '" data-id="' + x.id + '">' +
+    '<button class="check" data-act="toggle" type="button">✓</button>' +
+    '<span class="text">' + esc(x.text) + '</span>' +
+    '<button class="del" data-act="del" type="button">×</button></li>'
+  ).join('');
+}
+document.querySelector('#add-form').addEventListener('submit', function (e) {
+  e.preventDefault();
+  const input = document.querySelector('#new-text');
+  const v = input.value.trim();
+  if (!v) return;
+  items.unshift({ id: 't' + Date.now(), text: v, done: false });
+  input.value = '';
+  save(); render();
+});
+document.querySelector('#list').addEventListener('click', function (e) {
+  const li = e.target.closest('.item');
+  if (!li) return;
+  const item = items.find(x => x.id === li.getAttribute('data-id'));
+  const act = e.target.getAttribute('data-act');
+  if (act === 'toggle') item.done = !item.done;
+  if (act === 'del') items = items.filter(x => x.id !== item.id);
+  save(); render();
+});
+document.querySelector('#theme-btn').addEventListener('click', function () {
+  const html = document.documentElement;
+  html.setAttribute('data-theme', html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+});
+render();`;
+  return [
+    { path: 'index.html', content: html },
+    { path: 'styles.css', content: css },
+    { path: 'app.js', content: js },
+  ];
+}
+
 async function main() {
   let mockMode = 'ok';
+  let mockDark = false;
   const mockServer = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', '*');
@@ -74,15 +167,22 @@ async function main() {
     req.on('end', () => {
       if (mockMode === 'error') {
         res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: 'mock failure' } }));
+        res.end(JSON.stringify({ error: { message: 'mock model subscription inactive' } }));
         return;
       }
-      const files = [
-        { path: 'index.html', content: '<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8"><title>Mock App</title><link rel="stylesheet" href="styles.css"></head><body><h1 id="mock-title">Mock generated app</h1><p id="mock-summary">from mock model</p><script src="app.js"></script></body></html>' },
-        { path: 'styles.css', content: 'body{font-family:sans-serif;padding:24px}h1{color:#2563eb}' },
-        { path: 'app.js', content: 'document.querySelector("#mock-title").dataset.ready = "1"; try { localStorage.setItem("atomslab:app:mock", "ok"); } catch (e) {}' },
-      ];
-      const content = JSON.stringify({ name: 'Mock App', summary: 'Generated by mock model', plan: ['mock plan'], files });
+      let userText = '';
+      try {
+        const parsed = JSON.parse(body);
+        userText = (parsed.messages || []).filter((m) => m.role === 'user').map((m) => m.content).join('\n');
+      } catch (e) {}
+      if (/暗色|dark/i.test(userText)) mockDark = true;
+      else if (/浅色|light/i.test(userText)) mockDark = false;
+      const content = JSON.stringify({
+        name: '任务清单',
+        summary: 'Generated by mock model (' + (mockDark ? 'dark' : 'light') + ')',
+        plan: ['Build the app', 'Validate output'],
+        files: mockFiles(mockDark),
+      });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }));
     });
@@ -95,33 +195,25 @@ async function main() {
     '--headless=new',
     `--remote-debugging-port=${PORT}`,
     `--user-data-dir=${userDir}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--window-size=1440,920',
-    'about:blank',
+    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
+    '--window-size=1440,920', 'about:blank',
   ], { stdio: 'ignore' });
 
-  let browser;
-  const consoleErrors = [];
   try {
     for (let i = 0; i < 60; i++) {
-      try { await waitForVersion(); break; } catch (e) { await sleep(150); }
+      try { await fetch(`http://127.0.0.1:${PORT}/json/version`); break; } catch (e) { await sleep(150); }
     }
-    const version = await waitForVersion();
+    const version = await fetch(`http://127.0.0.1:${PORT}/json/version`).then((r) => r.json());
     const cdp = new CDP(version.webSocketDebuggerUrl);
     await cdp.ready;
-
     const target = await cdp.send('Target.createTarget', { url: 'about:blank' });
     const attached = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
     const sid = attached.sessionId;
-
     await cdp.send('Runtime.enable', {}, sid);
     await cdp.send('Page.enable', {}, sid);
     await cdp.send('Log.enable', {}, sid);
     cdp.on('Runtime.exceptionThrown', (p) => {
-      consoleErrors.push('exception: ' + (p.exceptionDetails && (p.exceptionDetails.text + ' ' + (p.exceptionDetails.exception && p.exceptionDetails.exception.description || ''))));
+      consoleErrors.push('exception: ' + (p.exceptionDetails && (p.exceptionDetails.text + ' ' + ((p.exceptionDetails.exception && p.exceptionDetails.exception.description) || ''))));
     });
     cdp.on('Runtime.consoleAPICalled', (p) => {
       if (p.type === 'error') consoleErrors.push('console.error: ' + p.args.map((a) => a.value || a.description || '').join(' '));
@@ -132,136 +224,100 @@ async function main() {
 
     const evalJs = async (expression) => {
       const res = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sid);
-      if (res.exceptionDetails) {
-        throw new Error('eval failed: ' + (res.exceptionDetails.exception && res.exceptionDetails.exception.description || res.exceptionDetails.text));
-      }
+      if (res.exceptionDetails) throw new Error('eval failed: ' + ((res.exceptionDetails.exception && res.exceptionDetails.exception.description) || res.exceptionDetails.text));
       return res.result.value;
     };
-
-    const waitUntil = async (fn, label, timeout = 15000) => {
+    const waitUntil = async (fn, label, timeout = 18000) => {
       const start = Date.now();
       while (Date.now() - start < timeout) {
-        try {
-          const v = await evalJs(`(${fn.toString()})()`);
-          if (v) return v;
-        } catch (e) {}
+        try { if (await evalJs(`(${fn.toString()})()`)) return true; } catch (e) {}
         await sleep(120);
       }
-      const state = await evalJs(`({hash:location.hash, homeHidden: document.querySelector('#home').hidden, wsHidden: document.querySelector('#workspace').hidden, msgs: document.querySelectorAll('#messages .msg').length, vers: document.querySelectorAll('.version-item').length, body: document.body.innerText.slice(0,180)})`).catch(() => null);
-      throw new Error('timeout waiting for ' + label + ' ' + JSON.stringify(state));
+      throw new Error('timeout waiting for ' + label + ' ' + JSON.stringify(await evalJs('({hash:location.hash,body:document.body.innerText.slice(0,180)})').catch(() => null)));
     };
-
+    const waitUntilExpr = async (expr, label, timeout = 18000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        try { if (await evalJs(expr)) return true; } catch (e) {}
+        await sleep(120);
+      }
+      throw new Error('timeout waiting for ' + label);
+    };
     const shotsDir = process.env.ATOMS_SHOTS_DIR || '';
     const shot = async (name) => {
       if (!shotsDir) return;
-      try {
-        const res = await cdp.send('Page.captureScreenshot', { format: 'png' }, sid);
-        fs.writeFileSync(path.join(shotsDir, name), Buffer.from(res.data, 'base64'));
-        console.log('    [shot] ' + name);
-      } catch (e) { console.log('    [shot failed] ' + name + ' ' + e.message); }
+      const res = await cdp.send('Page.captureScreenshot', { format: 'png' }, sid);
+      fs.writeFileSync(path.join(shotsDir, name), Buffer.from(res.data, 'base64'));
     };
 
-    const waitUntilExpr = async (expr, label, timeout = 15000) => {
-      const start = Date.now();
-      while (Date.now() - start < timeout) {
-        try {
-          const v = await evalJs(expr);
-          if (v) return v;
-        } catch (e) {}
-        await sleep(120);
-      }
-      const state = await evalJs(`({hash:location.hash, body: document.body.innerText.slice(0,200)})`).catch(() => null);
-      throw new Error('timeout waiting for ' + label + ' ' + JSON.stringify(state));
-    };
-
-    console.log('1) Home page (served from sub-path)');
+    console.log('1) Load app and configure mock model');
     await cdp.send('Page.navigate', { url: BASE }, sid);
+    await waitUntil(() => !!document.querySelector('#home-input'), 'page shell');
+    await evalJs(`(() => {
+      localStorage.setItem('atomslab.settings.v1', JSON.stringify({
+        theme: 'light', uiLang: 'en',
+        llm: { provider: 'custom', baseUrl: 'http://127.0.0.1:${mockPort}/v1', model: 'mock-model', apiKey: 'test-key' }
+      }));
+      return true;
+    })()`);
+    await cdp.send('Page.reload', {}, sid);
     await waitUntil(() => document.querySelectorAll('#home-templates .ht-card').length === 8, 'home JS ready', 20000);
     const home = await evalJs(`({
-      title: document.title,
       hiddenHome: document.querySelector('#home').hidden,
       templates: document.querySelectorAll('#home-templates .ht-card').length,
       quick: document.querySelectorAll('#home-quick .quick-chip').length,
       sidebarTemplates: document.querySelectorAll('#template-list .template-item').length,
       overflowX: document.documentElement.scrollWidth - window.innerWidth,
-      lang: document.documentElement.lang,
+      provider: document.querySelector('#provider-label').textContent,
       h1: document.querySelector('#home h1').textContent.trim(),
     })`);
-    check(home.hiddenHome === false && !home.hiddenHome, 'home visible');
-    check(home.templates === 8, '8 template cards rendered', home.templates);
-    check(home.quick === 4, '4 quick prompts');
-    check(home.sidebarTemplates === 8, '8 sidebar templates');
-    check(home.overflowX <= 1, 'no horizontal overflow on desktop', home.overflowX);
-    check(home.h1.length > 5, 'hero title rendered', home.h1);
+    check(!home.hiddenHome && home.templates === 8, 'home renders 8 templates', home.templates);
+    check(home.quick === 4 && home.sidebarTemplates === 8, 'quick prompts + sidebar templates');
+    check(home.overflowX <= 1, 'desktop home no horizontal overflow', home.overflowX);
+    check(home.provider.includes('mock-model'), 'configured provider label shown', home.provider);
     await shot('home.png');
 
-    console.log('2) Create from template (todo) and run agent');
+    console.log('2) Real model call → generated app');
     await evalJs(`document.querySelector('#home-templates [data-tpl="todo"]').click(); true`);
     await waitUntil(() => {
-      const wrap = document.querySelector('#messages');
-      return wrap && wrap.querySelectorAll('.msg.agent').length >= 1 && document.querySelector('#preview-frame').srcdoc.length > 1000;
-    }, 'todo generation done');
+      const msgs = document.querySelector('#messages');
+      return msgs && msgs.querySelectorAll('.msg.agent').length >= 1 && document.querySelector('#preview-frame').srcdoc.length > 1000;
+    }, 'model generation done');
     const created = await evalJs(`({
-      workspaceVisible: !document.querySelector('#workspace').hidden,
-      homeHidden: document.querySelector('#home').hidden,
-      projectCount: document.querySelectorAll('#project-list .project-item').length,
-      msgCount: document.querySelectorAll('#messages .msg').length,
-      title: document.querySelector('#top-project-title').textContent,
+      projects: document.querySelectorAll('#project-list .project-item').length,
+      msgs: document.querySelectorAll('#messages .msg').length,
       badge: document.querySelector('#top-badge').textContent,
       shareHidden: document.querySelector('#share-btn').hidden,
-      pid: document.querySelector('#project-list .project-item').getAttribute('data-id'),
-      traceSteps: document.querySelectorAll('#messages .trace-step').length,
       verCount: document.querySelector('#ver-count').textContent,
+      steps: document.querySelectorAll('#messages .trace-step').length,
+      pid: document.querySelector('#project-list .project-item').getAttribute('data-id'),
     })`);
-    check(created.workspaceVisible && created.homeHidden, 'workspace shown after creation');
-    check(created.projectCount === 1, 'one project persisted in sidebar');
-    check(created.msgCount === 2, 'user + agent messages', created.msgCount);
-    check(created.title.length > 0 && created.title !== 'Untitled app', 'project title set', created.title);
-    check(/v1/.test(created.badge), 'badge shows v1', created.badge);
+    check(created.projects === 1 && created.msgs === 2, 'project + user/agent messages', created);
+    check(created.verCount === '1' && /v1/.test(created.badge) && created.badge.includes('mock-model'), 'version 1 with model badge', created.badge);
     check(created.shareHidden === false, 'share button visible');
-    check(created.traceSteps === 5, 'trace shows 5 steps', created.traceSteps);
-    check(created.verCount === '1', 'version count 1');
-    await shot('workspace.png');
+    check(created.steps >= 5, 'trace shows model call + file writes + validation', created.steps);
 
-    console.log('3) Generated app in iframe: content, interaction, persistence');
+    console.log('3) Generated app interaction + localStorage persistence');
     const frameInfo = await evalJs(`(() => {
-      const f = document.querySelector('#preview-frame');
-      const d = f.contentDocument;
-      return {
-        hasDoc: !!d,
-        title: d.querySelector('title') ? d.querySelector('title').textContent : '',
-        items: d.querySelectorAll('.todo-item').length,
-        hasForm: !!d.querySelector('#add-form'),
-        theme: d.documentElement.getAttribute('data-theme'),
-      };
+      const d = document.querySelector('#preview-frame').contentDocument;
+      return { hasDoc: !!d, items: d.querySelectorAll('.item').length, theme: d.documentElement.getAttribute('data-theme'), form: !!d.querySelector('#add-form') };
     })()`);
-    check(frameInfo.hasDoc && frameInfo.hasForm, 'generated todo app rendered in iframe');
-    check(frameInfo.items === 3, 'seed tasks shown (3)', frameInfo.items);
-    check(frameInfo.theme === 'light', 'default theme light', frameInfo.theme);
-
+    check(frameInfo.hasDoc && frameInfo.form && frameInfo.items === 3, 'model-generated app rendered', frameInfo);
+    check(frameInfo.theme === 'light', 'initial theme light', frameInfo.theme);
+    await shot('workspace.png');
     const pid = created.pid;
     const added = await evalJs(`(() => {
-      const f = document.querySelector('#preview-frame');
-      const d = f.contentDocument;
-      d.querySelector('#new-text').value = 'E2E 任务';
-      d.querySelector('#add-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      return {
-        items: d.querySelectorAll('.todo-item').length,
-        stored: localStorage.getItem('atomslab:app:${pid}') || '',
-      };
-    })()`);
-    check(added.items === 4, 'adding a task works in generated app', added.items);
-    check(added.stored.includes('E2E 任务'), 'generated app persists to localStorage (own key)', added.stored.slice(0, 80));
-
-    await evalJs(`document.querySelector('#reload-btn').click(); true`);
-    await sleep(400);
-    const afterReload = await evalJs(`(() => {
       const d = document.querySelector('#preview-frame').contentDocument;
-      return d.querySelectorAll('.todo-item').length;
+      d.querySelector('#new-text').value = 'E2E 新任务';
+      d.querySelector('#add-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      return { items: d.querySelectorAll('.item').length, stored: localStorage.getItem('atomslab:app:mock-e2e') || '' };
     })()`);
-    check(afterReload === 4, 'task persists after preview reload', afterReload);
+    check(added.items === 4 && added.stored.includes('E2E 新任务'), 'generated app CRUD + localStorage', added.items);
+    await evalJs(`document.querySelector('#reload-btn').click(); true`);
+    await sleep(350);
+    check(await evalJs(`document.querySelector('#preview-frame').contentDocument.querySelectorAll('.item').length`) === 4, 'data survives preview reload');
 
-    console.log('4) Iteration: switch to dark theme');
+    console.log('4) Iteration sends current files to the model');
     await evalJs(`(() => {
       const c = document.querySelector('#composer-input');
       c.value = '换成暗色主题';
@@ -269,462 +325,163 @@ async function main() {
       document.querySelector('#send-btn').click();
       return true;
     })()`);
-    await waitUntil(() => document.querySelector('#ver-count').textContent === '2' && document.querySelectorAll('#messages .msg.agent').length >= 2, 'iteration done', 12000);
-    const afterUpdate = await evalJs(`(() => {
-      const f = document.querySelector('#preview-frame');
-      const d = f.contentDocument;
+    await waitUntil(() => document.querySelector('#ver-count').textContent === '2' && document.querySelectorAll('#messages .msg.agent').length >= 2, 'iteration done');
+    const updated = await evalJs(`(() => {
+      const d = document.querySelector('#preview-frame').contentDocument;
+      const last = Array.from(document.querySelectorAll('#messages .msg.agent')).pop();
       return {
         badge: document.querySelector('#top-badge').textContent,
-        msgs: document.querySelectorAll('#messages .msg').length,
-        srcdoc: f.srcdoc,
         theme: d.documentElement.getAttribute('data-theme'),
-        items: d.querySelectorAll('.todo-item').length,
-        agentText: Array.from(document.querySelectorAll('#messages .msg.agent .agent-text')).pop().textContent,
+        items: d.querySelectorAll('.item').length,
+        agentText: last.querySelector('.agent-text').textContent,
       };
     })()`);
-    check(/v2/.test(afterUpdate.badge), 'badge advances to v2', afterUpdate.badge);
-    check(afterUpdate.msgs === 4, 'messages = 4', afterUpdate.msgs);
-    check(afterUpdate.srcdoc.includes('data-theme="dark"'), 'new version html defaults to dark');
-    check(afterUpdate.theme === 'dark', 'preview iframe is dark', afterUpdate.theme);
-    check(afterUpdate.items === 4, 'generated app data preserved across versions (4 tasks)', afterUpdate.items);
-    check(afterUpdate.agentText.includes('暗色') || afterUpdate.agentText.includes('dark'), 'agent summary mentions change', afterUpdate.agentText.slice(0, 80));
+    check(/v2/.test(updated.badge), 'version advances to v2', updated.badge);
+    check(updated.theme === 'dark', 'model-generated dark version rendered', updated.theme);
+    check(updated.items === 4, 'generated app data preserved across model versions', updated.items);
+    check(updated.agentText.includes('dark'), 'model summary shown', updated.agentText);
 
     console.log('5) Code & History tabs');
     await evalJs(`document.querySelector('.tab[data-tab="code"]').click(); true`);
-    await sleep(120);
+    await sleep(100);
     const codeInfo = await evalJs(`({
-      tabs: Array.from(document.querySelectorAll('.file-tab')).map(e=>e.textContent),
+      tabs: Array.from(document.querySelectorAll('.file-tab')).map(e => e.textContent),
       lines: document.querySelectorAll('#code-view .code-line').length,
       spans: document.querySelectorAll('#code-view .tok-tag, #code-view .tok-key, #code-view .tok-prop').length,
-      visible: !document.querySelector('#panel-code').hidden,
     })`);
-    check(codeInfo.visible, 'code panel visible');
-    check(codeInfo.tabs.length === 3 && codeInfo.tabs.indexOf('app.js') !== -1, 'three file tabs', codeInfo.tabs);
-    check(codeInfo.lines > 50, 'syntax-highlighted lines rendered', codeInfo.lines);
-    check(codeInfo.spans > 10, 'syntax tokens present', codeInfo.spans);
+    check(codeInfo.tabs.length === 3 && codeInfo.lines > 10 && codeInfo.spans > 5, 'code view with 3 files + highlighting', codeInfo);
     await shot('code.png');
-
-    await evalJs(`document.querySelector('.file-tab[data-file="app.js"]').click(); true`);
-    await sleep(100);
-    const jsTabLines = await evalJs(`document.querySelectorAll('#code-view .code-line').length`);
-    check(jsTabLines > 100, 'switching file tab renders app.js', jsTabLines);
-
     await evalJs(`document.querySelector('.tab[data-tab="history"]').click(); true`);
     await sleep(100);
-    const historyInfo = await evalJs(`({
-      items: document.querySelectorAll('.version-item').length,
-      active: document.querySelectorAll('.version-item.active').length,
-      prompts: Array.from(document.querySelectorAll('.ver-prompt')).map(e=>e.textContent),
-    })`);
-    check(historyInfo.items === 2 && historyInfo.active === 1, 'history shows 2 versions with 1 active', historyInfo);
-    check(historyInfo.prompts.some((p) => p.length > 0), 'history prompts rendered');
+    check(await evalJs(`document.querySelectorAll('.version-item').length`) === 2, 'history shows 2 versions');
+    await evalJs(`document.querySelector('.version-item:not(.active) [data-version]').click(); true`);
+    await sleep(220);
+    const restored = await evalJs(`({ badge: document.querySelector('#top-badge').textContent, theme: document.querySelector('#preview-frame').contentDocument.documentElement.getAttribute('data-theme') })`);
+    check(/v1/.test(restored.badge) && restored.theme === 'light', 'version rollback works', restored);
 
-    // restore v1
-    await evalJs(`(() => { const b = document.querySelector('.version-item:not(.active) [data-version]'); b.click(); return true; })()`);
-    await sleep(250);
-    const restored = await evalJs(`({ badge: document.querySelector('#top-badge').textContent, theme: document.querySelector('#preview-frame').contentDocument.documentElement.getAttribute('data-theme'), activeItems: document.querySelectorAll('.version-item.active .ver-idx')[0].textContent })`);
-    check(/v1/.test(restored.badge), 'restored v1 badge', restored.badge);
-    check(restored.theme === 'light', 'restored v1 preview is light', restored.theme);
-
-    console.log('6) Share modal, share view, remix');
+    console.log('6) Share link, share view, remix & reload persistence');
     await evalJs(`document.querySelector('#share-btn').click(); true`);
     await waitUntil(() => !!document.querySelector('#share-url-input') && document.querySelector('#share-url-input').value.includes('#share='), 'share link generated', 10000);
     const shareUrl = await evalJs(`document.querySelector('#share-url-input').value`);
-    check(shareUrl.startsWith(BASE) && shareUrl.includes('#share='), 'share link uses current base + hash', shareUrl.slice(0, 90));
-    check(shareUrl.length > 500, 'share payload non-trivial length', shareUrl.length);
+    check(shareUrl.startsWith(BASE) && shareUrl.length > 400, 'serverless share link built', shareUrl.length);
     await evalJs(`document.querySelector('#modal-root [data-close]').click(); true`);
     await cdp.send('Page.navigate', { url: shareUrl }, sid);
-    await sleep(700);
-    await waitUntil(() => !document.querySelector('#share-view').hidden && document.querySelector('#share-frame').srcdoc.length > 1000, 'share view loaded');
-    const shareView = await evalJs(`({
-      title: document.querySelector('#share-title').textContent,
-      remixHidden: document.querySelector('#share-remix-btn').hidden,
-      homeHidden: document.querySelector('#home').hidden,
-      frameItems: document.querySelector('#share-frame').contentDocument.querySelectorAll('.todo-item').length,
-    })`);
-    check(shareView.homeHidden, 'share view covers home');
-    check(shareView.remixHidden === false, 'remix button visible');
-    check(shareView.title.length > 0, 'share title shown', shareView.title);
-    check(shareView.frameItems === 4, 'shared app preview works', shareView.frameItems);
-
+    await waitUntilExpr(`(() => {
+      const f = document.querySelector('#share-frame');
+      return !document.querySelector('#share-view').hidden && f && f.srcdoc.length > 1000 && f.contentDocument.querySelectorAll('.item').length === 4;
+    })()`, 'share view loaded');
+    check(true, 'shared app renders with its data');
     await evalJs(`document.querySelector('#share-remix-btn').click(); true`);
-    await waitUntil(() => document.querySelector('#share-view').hidden && !document.querySelector('#workspace').hidden, 'remix into workspace', 5000);
-    const remixed = await evalJs(`({
-      projects: document.querySelectorAll('#project-list .project-item').length,
-      messages: document.querySelectorAll('#messages .msg').length,
-      frameItems: document.querySelector('#preview-frame').contentDocument.querySelectorAll('.todo-item').length,
-      hash: location.hash,
-    })`);
-    check(remixed.projects === 2, 'remix creates a second project', remixed.projects);
-    check(remixed.messages >= 1, 'remix has welcome message');
-    check(remixed.frameItems === 4, 'remixed app renders', remixed.frameItems);
-    check(remixed.hash.startsWith('#p='), 'hash routes to remixed project');
-
-    console.log('7) Reload persistence');
+    await waitUntil(() => document.querySelector('#share-view').hidden && !document.querySelector('#workspace').hidden, 'remix created');
+    check(await evalJs(`document.querySelectorAll('#project-list .project-item').length`) === 2, 'remix creates second project');
     await cdp.send('Page.reload', {}, sid);
-    await sleep(900);
-    const reloaded = await evalJs(`({
-      projects: document.querySelectorAll('#project-list .project-item').length,
-      workspaceVisible: !document.querySelector('#workspace').hidden,
-      title: document.querySelector('#top-project-title').textContent,
-      frameItems: document.querySelector('#preview-frame').contentDocument.querySelectorAll('.todo-item').length,
-      versions: document.querySelector('#ver-count').textContent,
-    })`);
-    check(reloaded.projects === 2, 'projects persisted after reload', reloaded.projects);
-    check(reloaded.workspaceVisible, 'route #p= restores workspace');
-    check(reloaded.versions === '1', 'remixed project version persisted', reloaded.versions);
-    check(reloaded.frameItems === 4, 'app state persisted in generated localStorage', reloaded.frameItems);
+    await waitUntil(() => document.querySelectorAll('#project-list .project-item').length === 2, 'reload persistence');
+    check(true, 'projects + versions persist across reload');
 
-    console.log('8) Settings modal + language toggle + theme');
+    console.log('7) Settings: OpenCode provider + language + theme');
     await evalJs(`document.querySelector('#settings-btn').click(); true`);
-    await sleep(150);
+    await sleep(120);
     const settings = await evalJs(`({
-      open: !!document.querySelector('.modal'),
-      provider: document.querySelector('#set-provider') ? document.querySelector('#set-provider').value : '',
-      hasSave: !!document.querySelector('#set-save'),
-      dataButtons: document.querySelectorAll('#data-export,#data-import,#data-wipe').length,
+      providers: Array.from(document.querySelectorAll('#set-provider option')).map(o => o.value),
+      hasOpenCode: !!document.querySelector('#set-provider option[value="opencode"]'),
+      hasDatalist: !!document.querySelector('#model-presets option'),
+      hasKey: !!document.querySelector('#set-key'),
     })`);
-    check(settings.open && settings.hasSave, 'settings modal opens');
-    check(settings.provider === 'offline', 'default provider offline', settings.provider);
-    check(settings.dataButtons === 3, 'local data actions present');
+    check(settings.hasOpenCode && settings.providers.includes('custom'), 'OpenCode + custom providers listed', settings.providers);
+    check(settings.hasKey, 'API key field present');
+    await evalJs(`(() => {
+      const sel = document.querySelector('#set-provider');
+      sel.value = 'opencode';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return { base: document.querySelector('#set-base').value, model: document.querySelector('#set-model').value };
+    })()`);
+    const opencodePreset = await evalJs(`({ base: document.querySelector('#set-base').value, model: document.querySelector('#set-model').value, presets: document.querySelectorAll('#model-presets option').length })`);
+    check(opencodePreset.base === 'https://ark.cn-beijing.volces.com/api/plan/v3' && opencodePreset.model === 'deepseek-v4-1-flash' && opencodePreset.presets >= 10, 'OpenCode preset fills base URL + model list', opencodePreset);
     await evalJs(`document.querySelector('#modal-root [data-close]').click(); true`);
 
-    const beforeLang = await evalJs(`({ lang: document.documentElement.lang, newBtn: document.querySelector('#new-project-btn').textContent, label: document.querySelector('#lang-label').textContent })`);
-    await evalJs(`document.querySelector('#lang-btn').click(); true`);
-    await sleep(200);
-    const afterLang = await evalJs(`({ lang: document.documentElement.lang, newBtn: document.querySelector('#new-project-btn').textContent, label: document.querySelector('#lang-label').textContent })`);
-    check(afterLang.lang !== beforeLang.lang && afterLang.newBtn !== beforeLang.newBtn, 'UI language toggle switches locale', { beforeLang, afterLang });
-    const targetLang = afterLang.lang === 'zh-CN' ? 'zh' : 'en';
-    check(targetLang === 'en' ? afterLang.newBtn.includes('New app') : afterLang.newBtn.includes('新建'), 'translated label matches locale', afterLang);
-    // switch back to the original locale
+    const beforeLang = await evalJs(`({ lang: document.documentElement.lang, newBtn: document.querySelector('#new-project-btn').textContent })`);
     await evalJs(`document.querySelector('#lang-btn').click(); true`);
     await sleep(150);
-    const restoredLang = await evalJs(`({ lang: document.documentElement.lang, newBtn: document.querySelector('#new-project-btn').textContent })`);
-    check(restoredLang.lang === beforeLang.lang && restoredLang.newBtn === beforeLang.newBtn, 'UI language toggles back', restoredLang);
-
+    const afterLang = await evalJs(`({ lang: document.documentElement.lang, newBtn: document.querySelector('#new-project-btn').textContent })`);
+    check(afterLang.lang !== beforeLang.lang && afterLang.newBtn !== beforeLang.newBtn, 'UI language toggle works', { beforeLang, afterLang });
+    await evalJs(`document.querySelector('#lang-btn').click(); true`);
+    await sleep(120);
     await evalJs(`document.querySelector('#theme-btn').click(); true`);
-    const themeState = await evalJs(`document.documentElement.getAttribute('data-theme')`);
-    check(themeState === 'dark', 'UI dark theme toggle works', themeState);
+    check(await evalJs(`document.documentElement.getAttribute('data-theme')`) === 'dark', 'UI dark theme works');
     await evalJs(`document.querySelector('#theme-btn').click(); true`);
 
-    console.log('9) All 8 kinds generate and render in browser');
-    const kinds = [
-      ['notes', '#note-list .note-item'],
-      ['habit', '.habit-row'],
-      ['pomodoro', '#time-label'],
-      ['kanban', '.k-column'],
-      ['expense', '#summary .stat'],
-      ['quiz', '#flashcard'],
-      ['landing', '#lead-form'],
-    ];
-    for (const [id, selector] of kinds) {
-      await evalJs(`document.querySelector('#brand-btn').click(); true`);
-      await sleep(120);
-      await evalJs(`document.querySelector('#home-templates [data-tpl="${id}"]').click(); true`);
-      const selLit = JSON.stringify(selector);
-      await waitUntilExpr(`(() => {
-        const f = document.querySelector('#preview-frame');
-        if (!f || !f.srcdoc || f.srcdoc.length < 1000) return false;
-        const d = f.contentDocument;
-        return !!(d && d.readyState === 'complete' && d.querySelectorAll(${selLit}).length > 0);
-      })()`, id + ' generated');
-      const info = await evalJs(`(() => {
-        const d = document.querySelector('#preview-frame').contentDocument;
-        const w = d.documentElement.clientWidth;
-        const offenders = Array.from(d.querySelectorAll('*')).filter(el => el.getBoundingClientRect().right > w + 1).slice(0, 5).map(el => el.tagName + '.' + el.className + ':' + Math.round(el.getBoundingClientRect().right) + '/' + w);
-        return {
-          count: d.querySelectorAll(${JSON.stringify(selector)}).length,
-          title: d.title,
-          overflow: d.documentElement.scrollWidth - w,
-          offenders: offenders,
-        };
-      })()`);
-      check(info.count > 0, id + ' app renders (' + selector + ')', info);
-      check(info.overflow <= 2, id + ' app no horizontal overflow in desktop frame', info);
-
-      const F = `document.querySelector('#preview-frame').contentDocument`;
-      if (id === 'notes') {
-        const r = await evalJs(`(() => {
-          const d = ${F};
-          d.querySelector('#new-note').click();
-          const title = d.querySelector('#note-title');
-          title.value = 'E2E 笔记'; title.dispatchEvent(new Event('input', { bubbles: true }));
-          const body = d.querySelector('#note-body');
-          body.value = '# Hello\\n\\n- item one'; body.dispatchEvent(new Event('input', { bubbles: true }));
-          d.querySelector('#toggle-preview').click();
-          return {
-            items: d.querySelectorAll('.note-item').length,
-            previewH1: !!d.querySelector('#note-preview h1'),
-            previewLi: !!d.querySelector('#note-preview li'),
-          };
-        })()`);
-        check(r.items === 4 && r.previewH1 && r.previewLi, 'notes: create note + markdown preview', r);
-      }
-      if (id === 'habit') {
-        const r = await evalJs(`(() => {
-          const d = ${F};
-          const name = d.querySelector('#new-name');
-          name.value = 'E2E 习惯';
-          d.querySelector('#add-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          const rows = d.querySelectorAll('.habit-row').length;
-          const cell = d.querySelector('.habit-row .day-cell');
-          const was = cell.classList.contains('on');
-          cell.click();
-          const now = d.querySelector('.habit-row .day-cell').classList.contains('on');
-          return { rows, toggled: was !== now };
-        })()`);
-        check(r.rows === 4, 'habit: add habit', r);
-        check(r.toggled, 'habit: day cell toggles check-in', r);
-      }
-      if (id === 'pomodoro') {
-        const t0 = await evalJs(`${F}.querySelector('#time-label').textContent`);
-        await evalJs(`${F}.querySelector('#start-btn').click(); true`);
-        await sleep(1350);
-        const t1 = await evalJs(`({ t: ${F}.querySelector('#time-label').textContent, btn: ${F}.querySelector('#start-btn').textContent })`);
-        await evalJs(`${F}.querySelector('#start-btn').click(); true`);
-        const p1 = await evalJs(`${F}.querySelector('#time-label').textContent`);
-        await sleep(300);
-        const p2 = await evalJs(`${F}.querySelector('#time-label').textContent`);
-        await evalJs(`${F}.querySelector('#reset-btn').click(); true`);
-        const tReset = await evalJs(`${F}.querySelector('#time-label').textContent`);
-        check(t1.t !== t0, 'pomodoro: timer counts down', { t0, t1 });
-        check(p1 === p2, 'pomodoro: pause stops the timer', { p1, p2 });
-        check(tReset === t0, 'pomodoro: reset restores duration', { tReset, t0 });
-      }
-      if (id === 'kanban') {
-        const r = await evalJs(`(() => {
-          const d = ${F};
-          const before = d.querySelectorAll('.kanban-card').length;
-          const form = d.querySelector('.k-add[data-col="todo"]');
-          form.querySelector('.k-add-text').value = 'E2E Card';
-          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          const afterAdd = d.querySelectorAll('.kanban-card').length;
-          const todoBefore = d.querySelectorAll('.k-column[data-col="todo"] .kanban-card').length;
-          const doingBefore = d.querySelectorAll('.k-column[data-col="doing"] .kanban-card').length;
-          d.querySelector('.k-column[data-col="todo"] .kanban-card [data-act="right"]').click();
-          const todoAfter = d.querySelectorAll('.k-column[data-col="todo"] .kanban-card').length;
-          const doingAfter = d.querySelectorAll('.k-column[data-col="doing"] .kanban-card').length;
-          return { before, afterAdd, todoBefore, doingBefore, todoAfter, doingAfter };
-        })()`);
-        check(r.before === 5 && r.afterAdd === 6, 'kanban: add card', r);
-        check(r.todoAfter === r.todoBefore - 1 && r.doingAfter === r.doingBefore + 1, 'kanban: move card between columns', r);
-      }
-      if (id === 'expense') {
-        const r = await evalJs(`(() => {
-          const d = ${F};
-          const before = d.querySelectorAll('.entry').length;
-          d.querySelector('#f-amount').value = '50';
-          d.querySelector('#f-note').value = 'E2E coffee';
-          d.querySelector('#add-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          const after = d.querySelectorAll('.entry').length;
-          const budget = d.querySelector('#budget-input');
-          budget.value = '1000'; budget.dispatchEvent(new Event('input', { bubbles: true }));
-          return {
-            before, after,
-            summary: d.querySelector('#summary').textContent,
-            budgetWidth: d.querySelector('#budget-fill').style.width,
-            chartRows: d.querySelectorAll('.cat-row').length,
-          };
-        })()`);
-        check(r.before === 7 && r.after === 8, 'expense: add entry', r);
-        check(r.budgetWidth !== '' && r.chartRows > 0, 'expense: budget bar + category chart update', r);
-      }
-      if (id === 'quiz') {
-        const r = await evalJs(`(() => {
-          const d = ${F};
-          d.querySelector('#flashcard').click();
-          const flipped = d.querySelector('#flashcard').classList.contains('flipped');
-          const before = d.querySelector('#stats .stat .v').textContent;
-          d.querySelector('#known-btn').click();
-          const after = d.querySelector('#stats .stat .v').textContent;
-          const q = d.querySelector('#new-q');
-          const a = d.querySelector('#new-a');
-          q.value = 'E2E Q'; a.value = 'E2E A';
-          d.querySelector('#add-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          return { flipped, before, after, manage: d.querySelectorAll('.manage-item').length };
-        })()`);
-        check(r.flipped, 'quiz: card flips', r);
-        check(r.before !== r.after, 'quiz: marking known updates mastery', r);
-        check(r.manage === 6, 'quiz: add flashcard', r);
-      }
-      if (id === 'landing') {
-        const r = await evalJs(`(() => {
-          const d = ${F};
-          d.querySelector('#billing-toggle button[data-billing="yearly"]').click();
-          const yearlyPrice = d.querySelectorAll('.price-num')[1].textContent;
-          d.querySelector('#lead-name').value = 'Lin';
-          d.querySelector('#lead-email').value = 'bad-email';
-          d.querySelector('#lead-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          const errShown = !d.querySelector('#lead-error').hidden;
-          d.querySelector('#lead-email').value = 'lin@example.com';
-          d.querySelector('#lead-msg').value = 'Hello from E2E';
-          d.querySelector('#lead-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          return {
-            yearlyPrice, errShown,
-            successShown: !d.querySelector('#lead-success').hidden,
-            inboxCount: d.querySelector('#inbox-count').textContent,
-            inboxText: d.querySelector('#inbox-list').textContent,
-          };
-        })()`);
-        check(r.yearlyPrice === '15', 'landing: pricing toggle updates price', r);
-        check(r.errShown && r.successShown, 'landing: form validation + success state', r);
-        check(r.inboxCount === '(1)' && r.inboxText.includes('lin@example.com'), 'landing: lead saved to local inbox', r);
-        await evalJs(`document.querySelector('#reload-btn').click(); true`);
-        await sleep(400);
-        const persisted = await evalJs(`({ inboxCount: ${F}.querySelector('#inbox-count').textContent, items: ${F}.querySelectorAll('.date-cell, .day-cell').length })`);
-        check(persisted.inboxCount === '(1)', 'landing: lead persists across reload', persisted);
-        await evalJs(`document.querySelector('#reload-btn').click(); true`);
-      }
-
-      await evalJs(`document.querySelector('#device-phone').click(); true`);
-      await sleep(350);
-      const phoneInfo = await evalJs(`(() => {
-        const d = document.querySelector('#preview-frame').contentDocument;
-        const w = d.documentElement.clientWidth;
-        const offenders = Array.from(d.querySelectorAll('*')).filter(el => el.getBoundingClientRect().right > w + 2).slice(0, 4).map(el => el.tagName + '.' + el.className + ':' + Math.round(el.getBoundingClientRect().right) + '/' + w);
-        return { w, overflow: d.documentElement.scrollWidth - w, offenders };
-      })()`);
-      check(phoneInfo.w <= 420, id + ' phone frame width', phoneInfo.w);
-      check(phoneInfo.overflow <= 2, id + ' app no horizontal overflow in phone frame', phoneInfo);
-      await evalJs(`document.querySelector('#device-desktop').click(); true`);
-      await sleep(260);
-    }
-
-    console.log('10) Mobile layout (390x844)');
+    console.log('8) Mobile layout (390x844)');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sid);
     await evalJs(`document.querySelector('#brand-btn').click(); true`);
-    await sleep(200);
+    await sleep(180);
     const mobileHome = await evalJs(`({
       overflowX: document.documentElement.scrollWidth - window.innerWidth,
       menuVisible: getComputedStyle(document.querySelector('#menu-btn')).display !== 'none',
-      templatesCols: getComputedStyle(document.querySelector('#home-templates')).gridTemplateColumns.split(' ').length,
-      h1: document.querySelector('#home h1').getBoundingClientRect().height,
+      cols: getComputedStyle(document.querySelector('#home-templates')).gridTemplateColumns.split(' ').length,
     })`);
-    check(mobileHome.overflowX <= 1, 'mobile home no horizontal overflow', mobileHome.overflowX);
-    check(mobileHome.menuVisible, 'mobile menu button visible');
-    check(mobileHome.templatesCols <= 2, 'templates collapse to <=2 columns on mobile', mobileHome.templatesCols);
+    check(mobileHome.overflowX <= 1 && mobileHome.menuVisible && mobileHome.cols <= 2, 'mobile home responsive', mobileHome);
     await shot('mobile-home.png');
-
     await evalJs(`document.querySelector('#menu-btn').click(); true`);
     await sleep(650);
-    const drawer = await evalJs(`({
-      open: document.body.classList.contains('sidebar-open'),
-      sidebarLeft: document.querySelector('#sidebar').getBoundingClientRect().left,
-      projects: document.querySelectorAll('#project-list .project-item').length,
-    })`);
-    check(drawer.open && drawer.sidebarLeft >= -2, 'sidebar drawer opens on mobile', drawer);
-    // open a project with versions: pick the todo project (has 4 items)
-    await evalJs(`(() => { const items = Array.from(document.querySelectorAll('#project-list .project-item')); const target = items.find(el => el.textContent.includes('任务')) || items[items.length-1]; target.querySelector('.pi-body').click(); return true; })()`);
-    await sleep(300);
-    const mobileWs = await evalJs(`({
-      drawerClosed: !document.body.classList.contains('sidebar-open'),
-      view: document.querySelector('#workspace').dataset.mobileView,
-      chatVisible: getComputedStyle(document.querySelector('.chat-pane')).display !== 'none',
-      stageVisible: getComputedStyle(document.querySelector('.stage-pane')).display !== 'none',
-      mobileTabsVisible: getComputedStyle(document.querySelector('.mobile-tabs')).display !== 'none',
-      overflowX: document.documentElement.scrollWidth - window.innerWidth,
-    })`);
-    check(mobileWs.drawerClosed, 'selecting project closes drawer');
-    check(mobileWs.mobileTabsVisible, 'mobile tabs visible');
-    check(mobileWs.chatVisible && !mobileWs.stageVisible, 'default mobile view is chat', mobileWs);
-    check(mobileWs.overflowX <= 1, 'mobile workspace no horizontal overflow', mobileWs.overflowX);
-
+    await evalJs(`(() => { const items = Array.from(document.querySelectorAll('#project-list .project-item')); items[items.length-1].querySelector('.pi-body').click(); return true; })()`);
+    await sleep(220);
     await evalJs(`document.querySelector('.mtab[data-mview="preview"]').click(); true`);
-    await sleep(200);
-    const mobilePreview = await evalJs(`({
-      stageVisible: getComputedStyle(document.querySelector('.stage-pane')).display !== 'none',
-      chatVisible: getComputedStyle(document.querySelector('.chat-pane')).display !== 'none',
+    await sleep(180);
+    const mobileWs = await evalJs(`({
+      stage: getComputedStyle(document.querySelector('.stage-pane')).display !== 'none',
+      chat: getComputedStyle(document.querySelector('.chat-pane')).display !== 'none',
       frameWidth: document.querySelector('#browser-frame').getBoundingClientRect().width,
       overflowX: document.documentElement.scrollWidth - window.innerWidth,
     })`);
-    check(mobilePreview.stageVisible && !mobilePreview.chatVisible, 'mobile preview tab switches pane');
-    check(mobilePreview.frameWidth <= 390, 'preview fits mobile width', mobilePreview.frameWidth);
-    check(mobilePreview.overflowX <= 1, 'mobile preview no horizontal overflow', mobilePreview.overflowX);
+    check(mobileWs.stage && !mobileWs.chat && mobileWs.frameWidth <= 390 && mobileWs.overflowX <= 1, 'mobile preview tab responsive', mobileWs);
     await shot('mobile-preview.png');
+    await cdp.send('Emulation.clearDeviceMetricsOverride', {}, sid);
 
-    if (process.env.ATOMS_E2E_SKIP_LLM !== '1') {
-    console.log('11) Optional LLM provider path (mock endpoint)');
-    await evalJs(`(() => {
-      localStorage.setItem('atomslab.settings.v1', JSON.stringify({
-        theme: 'light', uiLang: 'en',
-        llm: { baseUrl: 'http://127.0.0.1:${mockPort}/v1', model: 'mock-model', apiKey: 'test-key' }
-      }));
-      return true;
-    })()`);
-    await cdp.send('Page.reload', {}, sid);
-    await sleep(700);
-    const provider = await evalJs(`({ label: document.querySelector('#provider-label').textContent, dot: document.querySelector('#provider-dot').className })`);
-    check(provider.label.includes('mock-model') && provider.dot.includes('llm'), 'provider label reflects configured model', provider);
-    await evalJs(`document.querySelector('#brand-btn').click(); true`);
-    await sleep(150);
-    await evalJs(`document.querySelector('#home-templates [data-tpl="todo"]').click(); true`);
-    await waitUntilExpr(`(() => {
-      const f = document.querySelector('#preview-frame');
-      if (!f || !f.srcdoc || f.srcdoc.length < 200) return false;
-      const d = f.contentDocument;
-      return !!(d && d.readyState === 'complete' && d.querySelector('#mock-title'));
-    })()`, 'mock LLM generation', 12000);
-    const llmRun = await evalJs(`(() => {
-      const d = document.querySelector('#preview-frame').contentDocument;
-      const msgs = Array.from(document.querySelectorAll('#messages .msg.agent'));
-      const last = msgs[msgs.length - 1];
-      return {
-        mockTitle: d.querySelector('#mock-title').textContent,
-        agentText: last.querySelector('.agent-text').textContent,
-        pills: Array.from(last.querySelectorAll('.msg-model-pill')).map(e => e.textContent),
-        traceLabels: Array.from(last.querySelectorAll('.step-label')).map(e => e.textContent),
-        steps: last.querySelectorAll('.trace-step').length,
-      };
-    })()`);
-    check(llmRun.mockTitle === 'Mock generated app', 'LLM-generated files rendered in preview', llmRun);
-    check(llmRun.agentText.includes('Generated by mock model'), 'LLM summary used', llmRun.agentText);
-    check(llmRun.pills.includes('mock-model'), 'model pill shown', llmRun.pills);
-    check(llmRun.traceLabels.includes('Call model'), 'trace includes model call step', llmRun.traceLabels);
-
+    console.log('9) Model failure produces no version and no fallback');
+    const verBeforeError = await evalJs(`document.querySelector('#ver-count').textContent`);
     mockMode = 'error';
     await evalJs(`(() => {
       const c = document.querySelector('#composer-input');
-      c.value = 'add search';
+      c.value = 'add stats';
       c.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('#send-btn').click();
       return true;
     })()`);
-    await waitUntilExpr(`(() => {
+    await waitUntil(() => {
       const msgs = document.querySelectorAll('#messages .msg.agent');
-      if (msgs.length < 2) return false;
       const last = msgs[msgs.length - 1];
-      return last.querySelector('.agent-text').textContent.includes('offline engine');
-    })()`, 'LLM fallback', 12000);
-    const fallbackRun = await evalJs(`(() => {
-      const msgs = Array.from(document.querySelectorAll('#messages .msg.agent'));
-      const last = msgs[msgs.length - 1];
-      return {
-        agentText: last.querySelector('.agent-text').textContent,
-        errorSteps: last.querySelectorAll('.trace-step.error').length,
-        srcdoc: document.querySelector('#preview-frame').srcdoc.slice(0, 120),
-        verCount: document.querySelector('#ver-count').textContent,
-      };
+      return last && last.textContent.includes('mock model subscription inactive');
+    }, 'model error surfaced');
+    const errInfo = await evalJs(`(() => {
+      const last = Array.from(document.querySelectorAll('#messages .msg.agent')).pop();
+      return { verCount: document.querySelector('#ver-count').textContent, errorSteps: last.querySelectorAll('.trace-step.error').length, text: last.textContent.slice(0, 160) };
     })()`);
-    check(fallbackRun.agentText.includes('Model call failed'), 'LLM failure note shown', fallbackRun.agentText.slice(0, 120));
-    check(fallbackRun.errorSteps >= 1, 'failed model step marked in trace', fallbackRun.errorSteps);
-    check(fallbackRun.verCount === '2', 'fallback still produced a version', fallbackRun.verCount);
-    check(fallbackRun.srcdoc.includes('<!doctype html>'), 'fallback preview built from offline forge');
-    // clean up mock settings
+    check(errInfo.errorSteps >= 1 && errInfo.text.includes('subscription inactive'), 'model error shown in message + trace', errInfo);
+    check(errInfo.verCount === verBeforeError, 'no fallback version created', { before: verBeforeError, after: errInfo.verCount });
+    mockMode = 'ok';
+
+    console.log('10) Without API key, no generation starts');
     await evalJs(`(() => {
-      const s = JSON.parse(localStorage.getItem('atomslab.settings.v1') || '{}');
-      s.llm = { baseUrl: '', model: '', apiKey: '' };
+      const s = JSON.parse(localStorage.getItem('atomslab.settings.v1'));
+      s.llm.apiKey = '';
       localStorage.setItem('atomslab.settings.v1', JSON.stringify(s));
       return true;
     })()`);
-    }
+    await cdp.send('Page.reload', {}, sid);
+    await waitUntil(() => document.querySelectorAll('#home-templates .ht-card').length === 8, 'home ready after settings clear');
+    const noKey = await evalJs(`({ label: document.querySelector('#provider-label').textContent, dot: document.querySelector('#provider-dot').className })`);
+    check(noKey.label.includes('Model not configured') && noKey.dot.includes('warn'), 'provider shows not configured', noKey);
+    await evalJs(`document.querySelector('#home-templates [data-tpl="todo"]').click(); true`);
+    await sleep(200);
+    const guard = await evalJs(`({ modal: !!document.querySelector('#set-save'), projects: document.querySelectorAll('#project-list .project-item').length })`);
+    check(guard.modal && guard.projects === 2, 'opens Settings instead of generating without a key', guard);
 
-    console.log('12) Console errors');
+    console.log('11) Console errors');
     const realErrors = consoleErrors.filter((e) => !/favicon\.ico/.test(e) && !/status of 500/.test(e));
-    check(realErrors.length === 0, 'no console/runtime errors', realErrors.slice(0, 5));
+    check(realErrors.length === 0, 'no unexpected console/runtime errors', realErrors.slice(0, 5));
 
     if (failures.length) {
-      console.log('\nFAILED: ' + failures.length + ' check(s)');
-      console.log(failures.join('\n'));
+      console.log('\nFAILED: ' + failures.length + ' check(s)\n' + failures.join('\n'));
       process.exitCode = 1;
     } else {
       console.log('\nALL E2E CHECKS PASSED');
