@@ -2,7 +2,8 @@
 
 > 一个完全运行在浏览器里的 AI 应用构建器：用一句自然语言描述想法，智能体规划并生成可运行的多文件网页应用，实时预览、持续迭代、版本回退、一键分享。
 
-- **在线体验**：部署到 GitHub Pages 后填写（见下方「部署到 GitHub Pages」）
+- **在线体验**：https://ezz-no.github.io/atoms-lab/
+- **源码**：https://github.com/ezz-no/atoms-lab
 - **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），**无后端、无构建步骤、无需登录**
 - **数据位置**：全部保存在浏览器 `localStorage`，不上传任何数据
 
@@ -225,7 +226,7 @@ E2E 会真实启动无头 Chrome，逐项验证：首页渲染、模板生成、
 1. 新建一个 GitHub 仓库（例如 `atoms-lab`），把本目录内容 push 到 `main` 分支；
 2. 仓库 **Settings → Pages → Build and deployment** 选择 **GitHub Actions**（推荐，已附带 workflow：`.github/workflows/pages.yml`）；
    - 或选择 **Deploy from a branch** → `main` / `/(root)`；
-3. 等待 Actions 完成，访问 `https://<你的用户名>.github.io/atoms-lab/`。
+3. 等待 Actions 完成，访问 `https://<你的用户名>.github.io/atoms-lab/`（本项目已部署在 https://ezz-no.github.io/atoms-lab/）。
 
 所有资源都使用相对路径、路由使用 hash，因此放在 `/<repo>/` 子路径下也能正常工作。无需环境变量、无需服务端。
 

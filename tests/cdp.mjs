@@ -104,6 +104,7 @@ async function main() {
   ], { stdio: 'ignore' });
 
   let browser;
+  const consoleErrors = [];
   try {
     for (let i = 0; i < 60; i++) {
       try { await waitForVersion(); break; } catch (e) { await sleep(150); }
@@ -116,7 +117,6 @@ async function main() {
     const attached = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
     const sid = attached.sessionId;
 
-    const consoleErrors = [];
     await cdp.send('Runtime.enable', {}, sid);
     await cdp.send('Page.enable', {}, sid);
     await cdp.send('Log.enable', {}, sid);
@@ -176,7 +176,7 @@ async function main() {
 
     console.log('1) Home page (served from sub-path)');
     await cdp.send('Page.navigate', { url: BASE }, sid);
-    await sleep(700);
+    await waitUntil(() => document.querySelectorAll('#home-templates .ht-card').length === 8, 'home JS ready', 20000);
     const home = await evalJs(`({
       title: document.title,
       hiddenHome: document.querySelector('#home').hidden,
@@ -642,6 +642,7 @@ async function main() {
     check(mobilePreview.overflowX <= 1, 'mobile preview no horizontal overflow', mobilePreview.overflowX);
     await shot('mobile-preview.png');
 
+    if (process.env.ATOMS_E2E_SKIP_LLM !== '1') {
     console.log('11) Optional LLM provider path (mock endpoint)');
     await evalJs(`(() => {
       localStorage.setItem('atomslab.settings.v1', JSON.stringify({
@@ -715,6 +716,7 @@ async function main() {
       localStorage.setItem('atomslab.settings.v1', JSON.stringify(s));
       return true;
     })()`);
+    }
 
     console.log('12) Console errors');
     const realErrors = consoleErrors.filter((e) => !/favicon\.ico/.test(e) && !/status of 500/.test(e));
