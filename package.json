@@ -1,0 +1,11 @@
+{
+  "name": "atoms-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atoms Lab — a browser-native AI app builder demo (static site, no backend).",
+  "scripts": {
+    "serve": "python3 -m http.server 8787",
+    "test": "node --test tests/"
+  }
+}

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Atoms Lab — Ideas in, apps out</title>
+<meta name="description" content="Atoms Lab is a browser-native AI app builder: describe an app, watch an agent build it, preview it live, iterate with plain language, and share it with a link. No backend, no login.">
+<meta name="theme-color" content="#f4efe6">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div id="app" class="app">
+  <aside id="sidebar" class="sidebar" aria-label="Workspace sidebar">
+    <div class="side-head">
+      <button id="brand-btn" class="brand" type="button">
+        <span class="brand-mark">◉</span>
+        <span class="brand-text"><b>Atoms Lab</b><small data-i18n="brandTag">idea → app</small></span>
+      </button>
+      <button id="sidebar-close" class="icon-btn mobile-only" type="button" aria-label="Close">×</button>
+    </div>
+    <button id="new-project-btn" class="new-btn" type="button"><span>＋</span><span data-i18n="newApp">New app</span></button>
+    <div class="side-scroll">
+      <div class="side-label"><span data-i18n="projects">Projects</span><span id="project-count" class="count-pill">0</span></div>
+      <div id="project-list" class="project-list"></div>
+      <div class="side-label"><span data-i18n="templates">Templates</span></div>
+      <div id="template-list" class="template-list"></div>
+    </div>
+    <div class="side-foot">
+      <button id="settings-btn" class="side-link" type="button">
+        <span class="status-dot" id="provider-dot"></span>
+        <span id="provider-label">Offline engine</span>
+        <span class="side-gear">⚙</span>
+      </button>
+      <button id="about-btn" class="side-link" type="button">
+        <span data-i18n="about">How it works</span><span class="side-gear">↗</span>
+      </button>
+    </div>
+  </aside>
+  <div id="scrim" class="scrim"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button id="menu-btn" class="icon-btn mobile-only" type="button" aria-label="Menu">☰</button>
+      <div class="topbar-title">
+        <span id="top-project-title" class="ptitle">Atoms Lab</span>
+        <span id="top-badge" class="badge" hidden></span>
+      </div>
+      <div class="topbar-actions">
+        <button id="share-btn" class="btn sm" type="button" hidden>↗ <span data-i18n="share">Share</span></button>
+        <button id="export-btn" class="btn sm" type="button" hidden>↓ <span data-i18n="export">Export</span></button>
+        <button id="lang-btn" class="icon-btn" type="button" title="Language" aria-label="Switch language"><span id="lang-label">中</span></button>
+        <button id="theme-btn" class="icon-btn" type="button" title="Theme" aria-label="Toggle theme">◐</button>
+      </div>
+    </header>
+
+    <section id="home" class="home">
+      <div class="home-inner">
+        <div class="hero-eyebrow" data-i18n="heroEyebrow">AI APP BUILDER · RUNS IN YOUR BROWSER</div>
+        <h1><span data-i18n="heroTitleA">Ideas in.</span><br><em data-i18n="heroTitleB">Apps out.</em></h1>
+        <p class="home-sub" data-i18n="heroSub">Describe an app in plain language. An agent plans it, writes the code, shows a live preview and keeps iterating with you — no setup, no backend, no login.</p>
+
+        <div class="home-prompt">
+          <textarea id="home-input" rows="3" spellcheck="false" data-i18n-ph="homePromptPh" placeholder="Describe the app you want to build…"></textarea>
+          <div class="home-prompt-foot">
+            <div class="home-quick" id="home-quick"></div>
+            <button id="home-submit" class="home-submit" type="button"><span data-i18n="startBtn">Build app</span> <span>→</span></button>
+          </div>
+        </div>
+
+        <div class="home-section-label"><span data-i18n="tplSection">START FROM A TEMPLATE</span></div>
+        <div id="home-templates" class="home-templates"></div>
+
+        <div class="home-steps">
+          <div class="hs-item"><span class="hs-num">1</span><div><b data-i18n="step1Title">Describe</b><span data-i18n="step1Body">Say what you want in your own words — app type, features, style.</span></div></div>
+          <div class="hs-item"><span class="hs-num">2</span><div><b data-i18n="step2Title">Watch the agent</b><span data-i18n="step2Body">See the plan, generated files and validation checks happen live.</span></div></div>
+          <div class="hs-item"><span class="hs-num">3</span><div><b data-i18n="step3Title">Iterate &amp; share</b><span data-i18n="step3Body">Refine with follow-ups, roll back versions and share a link — all client-side.</span></div></div>
+        </div>
+        <div class="home-foot">
+          <span>◉</span><span data-i18n="homeFoot">Static site · localStorage persistence · optional bring-your-own model</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="workspace" class="workspace" hidden data-mobile-view="chat">
+      <div class="mobile-tabs">
+        <button type="button" class="mtab on" data-mview="chat"><span data-i18n="tabChat">Chat</span></button>
+        <button type="button" class="mtab" data-mview="preview"><span data-i18n="tabPreview">Preview</span></button>
+      </div>
+      <div class="chat-pane">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div class="composer-wrap">
+          <div id="chips" class="chips"></div>
+          <div class="composer">
+            <textarea id="composer-input" rows="1" spellcheck="false" data-i18n-ph="composerPh" placeholder="Ask for a change…"></textarea>
+            <button id="send-btn" class="send-btn" type="button" aria-label="Send">↑</button>
+          </div>
+          <div class="composer-foot">
+            <span data-i18n="composerHint">Enter to send · Shift+Enter for a new line</span>
+            <span class="kbd-hint">⌘ ↵</span>
+          </div>
+        </div>
+      </div>
+      <div class="stage-pane">
+        <div class="stage-toolbar">
+          <div class="tabs" role="tablist">
+            <button class="tab on" data-tab="preview" type="button"><span data-i18n="tabPreview">Preview</span></button>
+            <button class="tab" data-tab="code" type="button"><span data-i18n="tabCode">Code</span></button>
+            <button class="tab" data-tab="history" type="button"><span data-i18n="tabHistory">Versions</span> <span id="ver-count" class="tab-count">0</span></button>
+          </div>
+          <div class="stage-actions">
+            <div class="device-toggle">
+              <button id="device-desktop" class="icon-btn sm on" type="button" title="Desktop">▭</button>
+              <button id="device-phone" class="icon-btn sm" type="button" title="Phone">▯</button>
+            </div>
+            <button id="reload-btn" class="icon-btn sm" type="button" title="Reload preview">↻</button>
+            <button id="open-btn" class="icon-btn sm" type="button" title="Open in new tab">↗</button>
+          </div>
+        </div>
+        <div class="stage-body">
+          <div id="panel-preview" class="panel preview-panel">
+            <div id="browser-frame" class="browser-frame">
+              <div class="browser-bar">
+                <span class="browser-dots"><i></i><i></i><i></i></span>
+                <span class="url-pill" id="preview-url">atomslab.app / preview</span>
+                <span class="browser-spacer"></span>
+              </div>
+              <iframe id="preview-frame" title="App preview" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"></iframe>
+            </div>
+            <div id="preview-empty" class="preview-empty" hidden>
+              <div class="pe-art">◌</div>
+              <strong data-i18n="previewEmptyTitle">Nothing to preview yet</strong>
+              <span data-i18n="previewEmptySub">Describe an app and the agent will build it here.</span>
+            </div>
+          </div>
+          <div id="panel-code" class="panel code-panel" hidden>
+            <div class="code-head">
+              <div id="file-tabs" class="file-tabs"></div>
+              <button id="copy-code-btn" class="btn sm" type="button" data-i18n="copy">Copy</button>
+            </div>
+            <pre id="code-view" class="code-view"><code></code></pre>
+          </div>
+          <div id="panel-history" class="panel history-panel" hidden>
+            <div id="version-list" class="version-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <section id="share-view" class="share-view" hidden>
+    <div class="share-top">
+      <span class="brand-mark small">◉</span>
+      <span class="share-title" id="share-title">Shared app</span>
+      <button id="share-remix-btn" class="btn primary sm" type="button"><span data-i18n="remix">Remix this app</span></button>
+    </div>
+    <iframe id="share-frame" class="share-frame" title="Shared app" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"></iframe>
+    <div id="share-error" class="share-error" hidden>
+      <div class="pe-art">!</div>
+      <strong data-i18n="shareErrorTitle">This share link looks broken</strong>
+      <span data-i18n="shareErrorSub">Ask for a fresh link, or head back and build your own app.</span>
+      <button id="share-home-btn" class="btn primary" type="button" data-i18n="goHome">Open Atoms Lab</button>
+    </div>
+  </section>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>
