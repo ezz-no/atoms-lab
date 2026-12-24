@@ -30,7 +30,7 @@ export function loadSettings() {
     uiLang: '',
     llm: {
       provider: 'opencode',
-      baseUrl: globalThis.__ATOMS_RELAY__ ? '/inference/go/openai/v1' : 'https://opencode.ai/inference/go/openai/v1',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
       model: 'deepseek-v4.1-flash',
       apiKey: '',
     },

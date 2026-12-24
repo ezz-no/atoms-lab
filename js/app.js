@@ -903,7 +903,7 @@ function openAboutModal() {
 
 function guessProvider(baseUrl) {
   const b = String(baseUrl || '');
-  if (b.indexOf('opencode.ai') !== -1 || b.indexOf('/inference/go') !== -1 || b.indexOf('/zen/go') !== -1) return 'opencode';
+  if (b.indexOf('volces.com') !== -1 || b.indexOf('api/plan/v3') !== -1) return 'opencode';
   if (b.indexOf('deepseek') !== -1) return 'deepseek';
   if (b.indexOf('openrouter') !== -1) return 'openrouter';
   if (b.indexOf('api.openai.com') !== -1) return 'openai';
@@ -967,7 +967,7 @@ function openSettingsModal() {
     datalist.innerHTML = preset.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
     if (p === 'custom') return;
     if (resetFields) {
-      baseEl.value = (p === 'opencode' && globalThis.__ATOMS_RELAY__) ? '/inference/go/openai/v1' : preset.baseUrl;
+      baseEl.value = preset.baseUrl;
       modelEl.value = preset.model;
     }
   }
