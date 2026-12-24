@@ -30,7 +30,7 @@ export function loadSettings() {
     uiLang: '',
     llm: {
       provider: 'opencode',
-      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      baseUrl: 'https://api.roroll.fun/opencode',
       model: 'deepseek-v4.1-flash',
       apiKey: '',
     },

@@ -930,7 +930,7 @@ function openSettingsModal() {
     </label>
     <div class="settings-grid">
       <label class="field">${escapeHtml(t('baseUrlLabel'))}
-        <input id="set-base" class="input" placeholder="https://opencode.ai/inference/go/openai/v1" value="${escapeHtml(cfg.baseUrl || '')}" autocomplete="off">
+        <input id="set-base" class="input" placeholder="https://api.roroll.fun/opencode" value="${escapeHtml(cfg.baseUrl || '')}" autocomplete="off">
       </label>
       <label class="field">${escapeHtml(t('modelLabel'))}
         <input id="set-model" class="input" list="model-presets" placeholder="deepseek-v4.1-flash" value="${escapeHtml(cfg.model || '')}" autocomplete="off">

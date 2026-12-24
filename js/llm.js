@@ -1,7 +1,7 @@
 export const PROVIDERS = {
   opencode: {
     name: { zh: 'OpenCode', en: 'OpenCode' },
-    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    baseUrl: 'https://api.roroll.fun/opencode',
     model: 'deepseek-v4.1-flash',
     models: [
       'deepseek-v4.1-flash',
@@ -141,7 +141,7 @@ export async function callLLM({ settings, prompt, prevFiles, prevSummary, lang, 
   const llm = settings.llm;
   const base = String(llm.baseUrl || '').replace(/\/+$/, '');
   const url = base + '/chat/completions';
-  const isOpencodeGo = /opencode\.ai\/(zen\/go|inference\/go)(?:\/|$)/.test(base);
+  const isOpencodeGo = /opencode\.ai|\/opencode(?:\/|$)|(?:zen|inference)\/go/.test(base);
   const headers = {
     'Content-Type': 'application/json',
     'Authorization': 'Bearer ' + llm.apiKey,
