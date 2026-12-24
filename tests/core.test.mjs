@@ -19,7 +19,7 @@ test('no deterministic app generator remains', async () => {
   }
 });
 
-test('OpenCode / Volcano Engine Agent Plan provider is configured', () => {
+test('OpenCode provider is configured', () => {
   const p = llm.PROVIDERS.opencode;
   assert.ok(p);
   assert.equal(p.baseUrl, 'https://ark.cn-beijing.volces.com/api/plan/v3');

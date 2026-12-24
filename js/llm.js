@@ -1,6 +1,6 @@
 export const PROVIDERS = {
   opencode: {
-    name: { zh: 'OpenCode · 火山引擎 Agent Plan', en: 'OpenCode · Volcano Engine Agent Plan' },
+    name: { zh: 'OpenCode', en: 'OpenCode' },
     baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
     model: 'deepseek-v4-1-flash',
     models: [

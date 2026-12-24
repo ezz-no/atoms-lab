@@ -5,7 +5,7 @@
 - **在线体验**：https://ezz-no.github.io/atoms-lab/
 - **源码**：https://github.com/ezz-no/atoms-lab
 - **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），**无后端、无构建步骤、无需注册**
-- **默认模型供应商**：OpenCode（火山引擎 Agent Plan，`https://ark.cn-beijing.volces.com/api/plan/v3`），也支持任意 OpenAI 兼容接口
+- **默认模型供应商**：OpenCode（`https://ark.cn-beijing.volces.com/api/plan/v3`），也支持任意 OpenAI 兼容接口
 - **重要说明**：项目里**没有任何本地模板拼装 / 确定性假生成 / 离线回退**。所有应用代码都来自模型响应；模型不可用时只报错，不伪造产物。
 
 ![首页](docs/home.png)
@@ -28,7 +28,7 @@
 
 Atoms 的核心体验是「描述 → 智能体生成 → 可视化预览 → 持续迭代」。这个 Demo 把这条主链路完整搬进了浏览器：
 
-1. 在「设置 → 生成引擎」里配置 OpenCode（火山引擎 Agent Plan）或其他 OpenAI 兼容模型的 API Key；
+1. 在「设置 → 生成引擎」里配置 OpenCode 或其他 OpenAI 兼容模型的 API Key；
 2. 在首页描述想要的应用，或点选一个起始 prompt 模板；
 3. 观看真实请求过程：准备请求 → 调用模型 → 写入模型返回的文件 → 代码校验 → 构建预览；
 4. 在右侧沙盒 iframe 里直接操作生成出来的应用（它有自己的 `localStorage` 持久化）；
@@ -78,7 +78,7 @@ flowchart LR
 | 决策 | 原因 | 代价 |
 | --- | --- | --- |
 | **只接真实模型，删除确定性生成器** | "AI 生成应用"应来自模型推理；硬编码模板会让 Demo 变成静态假演示 | 首次使用必须配置一个可用的模型 API Key 与有效订阅；无 Key 时明确提示配置，不生成任何代码 |
-| **默认 OpenCode（火山引擎 Agent Plan）** | 与本地 opencode 配置一致；CORS 允许 `*`，浏览器可直连；模型池覆盖 DeepSeek / Doubao / GLM / Kimi / MiniMax 等 | 依赖 Agent Plan 订阅有效；若过期，错误信息会原样展示在对话与 trace 中 |
+| **默认 OpenCode** | 与本地 opencode 配置一致；CORS 允许 `*`，浏览器可直连；模型池覆盖 DeepSeek / Doubao / GLM / Kimi / MiniMax 等 | 依赖模型订阅有效；若过期，错误信息会原样展示在对话与 trace 中 |
 | **纯静态、无后端** | GitHub Pages 直接托管；无需服务器、无冷启动；项目/对话数据不出浏览器 | 没有跨设备云同步；分享依赖 URL 长度；API Key 只能放浏览器本地 |
 | **API Key 仅存 localStorage** | 免去账号体系和后端密钥存储，Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用时，应加一层服务端代理/配额 |
 | **生成物约束为 `index.html` / `styles.css` / `app.js`** | 预览、导出、分享、校验共用同一条管线；纯原生无构建 | 不支持 npm 依赖与前端框架；换来完全可控、可离线打开的产物 |
@@ -99,9 +99,9 @@ flowchart LR
 使用步骤：
 
 1. 打开工作台左下角「设置」（或首次生成时自动弹出）；
-2. 服务商选 **OpenCode · 火山引擎 Agent Plan**（会自动填入 Base URL 和默认模型）；
+2. 服务商选 **OpenCode**（会自动填入 Base URL 和默认模型）；
 3. 粘贴你的 API Key，点「保存」；
-4. 确认火山引擎 Agent Plan 订阅处于有效状态；若接口返回 `InvalidSubscription` 等错误，会原样显示在对话和 trace 里。
+4. 确认你的模型订阅处于有效状态；若接口返回 `InvalidSubscription` 等错误，会原样显示在对话和 trace 里。
 
 > **安全**：仓库与公开页面**不包含任何 API Key**。密钥只保存在单个浏览器的 `localStorage`，并直接发往所填端点。不要把个人 Key 提交进仓库。
 
@@ -149,7 +149,7 @@ flowchart LR
 ### 已完成
 
 - 真实模型驱动的完整主链路：配置模型 → 描述/模板 → 生成 → 预览 → 迭代 → 版本回退 → 分享 / Remix → 导出
-- OpenCode（火山引擎 Agent Plan）默认供应商 + OpenAI / DeepSeek / OpenRouter / 自定义兼容端点；模型 datalist 选择
+- OpenCode 默认供应商 + OpenAI / DeepSeek / OpenRouter / 自定义兼容端点；模型 datalist 选择
 - 智能体执行轨迹、4 项代码校验、模型调用失败显式报错（无假生成 / 无回退）
 - 多文件代码视图（语法高亮 / 行号 / 复制）、版本历史
 - 纯前端分享链接（gzip + base64url）、Remix、单文件 HTML 导出、JSON 备份导入导出
