@@ -22,9 +22,9 @@ test('no deterministic app generator remains', async () => {
 test('OpenCode provider is configured', () => {
   const p = llm.PROVIDERS.opencode;
   assert.ok(p);
-  assert.equal(p.baseUrl, 'https://ark.cn-beijing.volces.com/api/plan/v3');
-  assert.equal(p.model, 'deepseek-v4-1-flash');
-  assert.ok(p.models.includes('deepseek-v4-1-flash'));
+  assert.equal(p.baseUrl, 'https://opencode.ai/inference/go/openai/v1');
+  assert.equal(p.model, 'deepseek-v4.1-flash');
+  assert.ok(p.models.includes('deepseek-v4.1-flash'));
   assert.ok(p.models.includes('kimi-k3'));
   assert.ok(p.models.includes('glm-5.3'));
   assert.ok(p.name.zh.includes('OpenCode'));

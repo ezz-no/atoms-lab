@@ -1,23 +1,29 @@
 export const PROVIDERS = {
   opencode: {
     name: { zh: 'OpenCode', en: 'OpenCode' },
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
-    model: 'deepseek-v4-1-flash',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    model: 'deepseek-v4.1-flash',
     models: [
-      'deepseek-v4-1-flash',
-      'deepseek-v4-pro-ga-260813',
-      'deepseek-v4-flash-ga-260731',
-      'doubao-seed-2-1-turbo-260628',
-      'doubao-seed-2-0-lite-260215',
-      'doubao-seed-2-0-mini-260215',
-      'doubao-seed-evolving',
-      'glm-5-3-flash',
+      'deepseek-v4.1-flash',
+      'deepseek-v4.1-flash-fast',
+      'deepseek-v4-pro',
       'glm-5.3',
+      'glm-5.3-flash',
+      'glm-5.3-fast',
+      'glm-5.4',
       'kimi-k3',
-      'kimi-k2.7-code',
-      'kimi-k2-8-preview',
-      'minimax-m3',
-      'ark-code-latest',
+      'kimi-k3.1-pro',
+      'kimi-k3.1-pro-fast',
+      'kimi-k3.2-flash',
+      'mimo-v2.6-flash',
+      'mimo-v2.6-pro',
+      'minimax-m3.1-flash',
+      'minimax-m4',
+      'hy4-flash',
+      'iceman-contributor-free',
+      'longcat-2.5',
+      'step-5',
+      'beam-contributor',
     ],
   },
   openai: {
@@ -116,10 +122,31 @@ export function buildUserPrompt({ prompt, prevFiles, prevSummary, lang }) {
   return lines.join('\n');
 }
 
+function opencodeSessionId() {
+  try {
+    let id = globalThis.localStorage && globalThis.localStorage.getItem('atoms-opencode-session');
+    if (!id) {
+      id = globalThis.crypto && globalThis.crypto.randomUUID
+        ? globalThis.crypto.randomUUID()
+        : 'atoms-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      if (globalThis.localStorage) globalThis.localStorage.setItem('atoms-opencode-session', id);
+    }
+    return id;
+  } catch (e) {
+    return 'atoms-' + Math.random().toString(36).slice(2);
+  }
+}
+
 export async function callLLM({ settings, prompt, prevFiles, prevSummary, lang, signal, onRequest }) {
   const llm = settings.llm;
   const base = String(llm.baseUrl || '').replace(/\/+$/, '');
   const url = base + '/chat/completions';
+  const isOpencodeGo = /opencode\.ai\/(zen\/go|inference\/go)(?:\/|$)/.test(base);
+  const headers = {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + llm.apiKey,
+  };
+  if (isOpencodeGo) headers['x-opencode-session'] = opencodeSessionId();
   const body = {
     model: llm.model,
     temperature: 0.4,
@@ -133,10 +160,7 @@ export async function callLLM({ settings, prompt, prevFiles, prevSummary, lang, 
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + llm.apiKey,
-      },
+      headers,
       body: JSON.stringify(body),
       signal,
     });

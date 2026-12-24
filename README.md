@@ -5,7 +5,7 @@
 - **在线体验**：https://ezz-no.github.io/atoms-lab/
 - **源码**：https://github.com/ezz-no/atoms-lab
 - **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），**无后端、无构建步骤、无需注册**
-- **默认模型供应商**：OpenCode（`https://ark.cn-beijing.volces.com/api/plan/v3`），也支持任意 OpenAI 兼容接口
+- **默认模型供应商**：OpenCode Go（`https://opencode.ai/inference/go/openai/v1`），也支持任意 OpenAI 兼容接口
 - **重要说明**：项目里**没有任何本地模板拼装 / 确定性假生成 / 离线回退**。所有应用代码都来自模型响应；模型不可用时只报错，不伪造产物。
 
 ![首页](docs/home.png)
@@ -42,7 +42,7 @@ Atoms 的核心体验是「描述 → 智能体生成 → 可视化预览 → �
 | 能力 | 说明 |
 | --- | --- |
 | 真实模型驱动 | 描述与迭代请求直接发送给配置的大模型，由其输出完整应用文件；零硬编码生成逻辑 |
-| OpenCode 默认接入 | 预置 `https://ark.cn-beijing.volces.com/api/plan/v3` 与 opencode 配置中的模型列表（deepseek-v4-1-flash / doubao / glm / kimi / minimax / ark-code-latest 等） |
+| OpenCode 默认接入 | 预置 Go 官方 chat-completions 地址与模型列表（deepseek-v4.1-flash / glm-5.3 / kimi-k3 / minimax-m3.1-flash 等） |
 | 真实可交互预览 | 模型产出的应用在沙盒 iframe 中运行，支持自己的状态与 `localStorage` 持久化 |
 | 智能体执行轨迹 | 实时展示每一步（准备请求 / 调用模型 / 写入各文件 / 校验），最终回复附带可折叠 trace、模型名与版本号 |
 | 代码校验 | 检查文档结构、CSS 花括号配对、JavaScript 语法（`new Function` 编译检查）、是否依赖外部网络，并展示通过项与告警 |
@@ -78,7 +78,7 @@ flowchart LR
 | 决策 | 原因 | 代价 |
 | --- | --- | --- |
 | **只接真实模型，删除确定性生成器** | "AI 生成应用"应来自模型推理；硬编码模板会让 Demo 变成静态假演示 | 首次使用必须配置一个可用的模型 API Key 与有效订阅；无 Key 时明确提示配置，不生成任何代码 |
-| **默认 OpenCode** | 与本地 opencode 配置一致；CORS 允许 `*`，浏览器可直连；模型池覆盖 DeepSeek / Doubao / GLM / Kimi / MiniMax 等 | 依赖模型订阅有效；若过期，错误信息会原样展示在对话与 trace 中 |
+| **默认 OpenCode** | 与 OpenCode Go 官方端点一致；自动附带 `x-opencode-session` 请求头；模型池覆盖 DeepSeek / GLM / Kimi / MiniMax 等 | 该端点不返回 CORS 响应头，浏览器直连会被拦截；若要用 OpenCode Go，需经允许浏览器跨域的代理访问，或改用支持 CORS 的 OpenAI 兼容端点 |
 | **纯静态、无后端** | GitHub Pages 直接托管；无需服务器、无冷启动；项目/对话数据不出浏览器 | 没有跨设备云同步；分享依赖 URL 长度；API Key 只能放浏览器本地 |
 | **API Key 仅存 localStorage** | 免去账号体系和后端密钥存储，Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用时，应加一层服务端代理/配额 |
 | **生成物约束为 `index.html` / `styles.css` / `app.js`** | 预览、导出、分享、校验共用同一条管线；纯原生无构建 | 不支持 npm 依赖与前端框架；换来完全可控、可离线打开的产物 |
@@ -89,19 +89,21 @@ flowchart LR
 
 ## OpenCode 供应商与模型配置
 
-默认配置来源于 OpenCode 的 OpenAI 兼容接入：
+默认配置来源于 OpenCode Go 的官方 OpenAI 兼容接入（模型清单见 `https://opencode.ai/inference/go/v1/models`）：
 
-- **Base URL**：`https://ark.cn-beijing.volces.com/api/plan/v3`
-- **请求地址**：`${baseUrl}/chat/completions`（`POST`，`Authorization: Bearer <API Key>`）
-- **默认模型**：`deepseek-v4-1-flash`
-- **可选模型**：`deepseek-v4-pro-ga-260813`、`deepseek-v4-flash-ga-260731`、`doubao-seed-2-1-turbo-260628`、`doubao-seed-evolving`、`glm-5-3-flash`、`glm-5.3`、`kimi-k3`、`kimi-k2.7-code`、`minimax-m3`、`ark-code-latest` 等（设置面板提供 datalist 选择，也可手填）
+- **Base URL**：`https://opencode.ai/inference/go/openai/v1`（旧别名 `https://opencode.ai/zen/go/v1` 同路由）
+- **请求地址**：`${baseUrl}/chat/completions`（`POST`，`Authorization: Bearer <API Key>`，Go 端点另带 `x-opencode-session`）
+- **默认模型**：`deepseek-v4.1-flash`
+- **可选模型**：`deepseek-v4.1-flash-fast`、`deepseek-v4-pro`、`glm-5.3`、`glm-5.3-flash`、`glm-5.4`、`kimi-k3`、`kimi-k3.1-pro`、`mimo-v2.6-flash`、`minimax-m3.1-flash`、`minimax-m4`、`hy4-flash` 等（设置面板提供 datalist 选择，也可手填）
 
 使用步骤：
 
 1. 打开工作台左下角「设置」（或首次生成时自动弹出）；
 2. 服务商选 **OpenCode**（会自动填入 Base URL 和默认模型）；
 3. 粘贴你的 API Key，点「保存」；
-4. 确认你的模型订阅处于有效状态；若接口返回 `InvalidSubscription` 等错误，会原样显示在对话和 trace 里。
+4. 确认你的 OpenCode 订阅处于有效状态；若接口返回鉴权 / 订阅错误，会原样显示在对话和 trace 里。
+
+> **浏览器跨域**：OpenCode 官方端点目前不返回 `Access-Control-Allow-Origin`，且 Go 端点需要 `x-opencode-session` 头会触发预检。纯静态页面直连会被浏览器 CORS 拦截；此时可在设置里改填一个允许跨域的 OpenAI 兼容网关 / 代理地址（Key 仍只存本地）。
 
 > **安全**：仓库与公开页面**不包含任何 API Key**。密钥只保存在单个浏览器的 `localStorage`，并直接发往所填端点。不要把个人 Key 提交进仓库。
 

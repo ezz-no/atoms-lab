@@ -30,8 +30,8 @@ export function loadSettings() {
     uiLang: '',
     llm: {
       provider: 'opencode',
-      baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
-      model: 'deepseek-v4-1-flash',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'deepseek-v4.1-flash',
       apiKey: '',
     },
   };

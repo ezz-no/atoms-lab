@@ -930,10 +930,10 @@ function openSettingsModal() {
     </label>
     <div class="settings-grid">
       <label class="field">${escapeHtml(t('baseUrlLabel'))}
-        <input id="set-base" class="input" placeholder="https://ark.cn-beijing.volces.com/api/plan/v3" value="${escapeHtml(cfg.baseUrl || '')}" autocomplete="off">
+        <input id="set-base" class="input" placeholder="https://opencode.ai/inference/go/openai/v1" value="${escapeHtml(cfg.baseUrl || '')}" autocomplete="off">
       </label>
       <label class="field">${escapeHtml(t('modelLabel'))}
-        <input id="set-model" class="input" list="model-presets" placeholder="deepseek-v4-1-flash" value="${escapeHtml(cfg.model || '')}" autocomplete="off">
+        <input id="set-model" class="input" list="model-presets" placeholder="deepseek-v4.1-flash" value="${escapeHtml(cfg.model || '')}" autocomplete="off">
         <datalist id="model-presets"></datalist>
       </label>
     </div>

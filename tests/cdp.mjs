@@ -396,7 +396,7 @@ async function main() {
       return { base: document.querySelector('#set-base').value, model: document.querySelector('#set-model').value };
     })()`);
     const opencodePreset = await evalJs(`({ base: document.querySelector('#set-base').value, model: document.querySelector('#set-model').value, presets: document.querySelectorAll('#model-presets option').length })`);
-    check(opencodePreset.base === 'https://ark.cn-beijing.volces.com/api/plan/v3' && opencodePreset.model === 'deepseek-v4-1-flash' && opencodePreset.presets >= 10, 'OpenCode preset fills base URL + model list', opencodePreset);
+    check(opencodePreset.base === 'https://opencode.ai/inference/go/openai/v1' && opencodePreset.model === 'deepseek-v4.1-flash' && opencodePreset.presets >= 10, 'OpenCode preset fills base URL + model list', opencodePreset);
     await evalJs(`document.querySelector('#modal-root [data-close]').click(); true`);
 
     const beforeLang = await evalJs(`({ lang: document.documentElement.lang, newBtn: document.querySelector('#new-project-btn').textContent })`);
