@@ -4,7 +4,7 @@
 
 - **在线体验**：https://ezz-no.github.io/atoms-lab/
 - **源码**：https://github.com/ezz-no/atoms-lab
-- **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），**无后端、无构建步骤、无需注册**
+- **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），无构建步骤、无需注册；附一个零依赖本地中继用于转发 OpenCode Go
 - **默认模型供应商**：OpenCode Go（`https://opencode.ai/inference/go/openai/v1`），也支持任意 OpenAI 兼容接口
 - **重要说明**：项目里**没有任何本地模板拼装 / 确定性假生成 / 离线回退**。所有应用代码都来自模型响应；模型不可用时只报错，不伪造产物。
 
@@ -16,6 +16,7 @@
 - [功能一览](#功能一览)
 - [实现思路与关键取舍](#实现思路与关键取舍)
 - [OpenCode 供应商与模型配置](#opencode-供应商与模型配置)
+- [本地运行与测试](#本地运行与测试)
 - [生成与校验管线](#生成与校验管线)
 - [数据模型与持久化](#数据模型与持久化)
 - [当前完成程度](#当前完成程度)
@@ -78,8 +79,8 @@ flowchart LR
 | 决策 | 原因 | 代价 |
 | --- | --- | --- |
 | **只接真实模型，删除确定性生成器** | "AI 生成应用"应来自模型推理；硬编码模板会让 Demo 变成静态假演示 | 首次使用必须配置一个可用的模型 API Key 与有效订阅；无 Key 时明确提示配置，不生成任何代码 |
-| **默认 OpenCode** | 与 OpenCode Go 官方端点一致；自动附带 `x-opencode-session` 请求头；模型池覆盖 DeepSeek / GLM / Kimi / MiniMax 等 | 该端点不返回 CORS 响应头，浏览器直连会被拦截；若要用 OpenCode Go，需经允许浏览器跨域的代理访问，或改用支持 CORS 的 OpenAI 兼容端点 |
-| **纯静态、无后端** | GitHub Pages 直接托管；无需服务器、无冷启动；项目/对话数据不出浏览器 | 没有跨设备云同步；分享依赖 URL 长度；API Key 只能放浏览器本地 |
+| **默认 OpenCode Go + 可选本地中继** | 预置官方端点与模型池；中继在同域转发请求、补 CORS 响应头与 `x-opencode-session`，不落盘、不记录 Key | OpenCode 官方端点不允许浏览器直连，因此静态托管页必须改填支持 CORS 的网关，或用 `relay.mjs` 启动本地中继 |
+| **页面纯静态、中继可选** | GitHub Pages 直接托管页面；需要 OpenCode Go 时本地跑 `node relay.mjs` 即可，项目/对话数据仍不出浏览器 | 没有跨设备云同步；分享依赖 URL 长度；API Key 只能放浏览器本地 |
 | **API Key 仅存 localStorage** | 免去账号体系和后端密钥存储，Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用时，应加一层服务端代理/配额 |
 | **生成物约束为 `index.html` / `styles.css` / `app.js`** | 预览、导出、分享、校验共用同一条管线；纯原生无构建 | 不支持 npm 依赖与前端框架；换来完全可控、可离线打开的产物 |
 | **预览 `srcdoc` + `allow-same-origin`** | 生成应用可使用 `localStorage`，迭代后数据不丢；父页可读取预览文档做验证 | 只运行受约束的模型产物；对外部不可信代码需更严格的沙盒 |
@@ -103,7 +104,12 @@ flowchart LR
 3. 粘贴你的 API Key，点「保存」；
 4. 确认你的 OpenCode 订阅处于有效状态；若接口返回鉴权 / 订阅错误，会原样显示在对话和 trace 里。
 
-> **浏览器跨域**：OpenCode 官方端点目前不返回 `Access-Control-Allow-Origin`，且 Go 端点需要 `x-opencode-session` 头会触发预检。纯静态页面直连会被浏览器 CORS 拦截；此时可在设置里改填一个允许跨域的 OpenAI 兼容网关 / 代理地址（Key 仍只存本地）。
+> **浏览器跨域**：OpenCode 官方端点不返回 `Access-Control-Allow-Origin`，Go 端点还要求 `x-opencode-session` 头会触发预检，因此 GitHub Pages 上的纯静态页面**无法直连 OpenCode**，会看到 `Network error or CORS blocked`。两种可用方式：
+>
+> 1. 本机运行 `node relay.mjs`（见[本地运行与测试](#本地运行与测试)）：页面自动把 Base URL 设为同源 `/inference/go/openai/v1`，由中继转发到 OpenCode Go 并补齐 CORS / 会话头；
+> 2. 在设置里改填一个允许浏览器跨域的 OpenAI 兼容网关地址（Key 仍只存本地）。
+>
+> **Key 类型**：OpenCode Go 使用 Console API Key（`oc_sk_...`），火山引擎 Agent Plan 的 `ark-...` Key 只能用于 `https://ark.cn-beijing.volces.com/api/plan/v3`，不能混用。
 
 > **安全**：仓库与公开页面**不包含任何 API Key**。密钥只保存在单个浏览器的 `localStorage`，并直接发往所填端点。不要把个人 Key 提交进仓库。
 
@@ -182,13 +188,17 @@ flowchart LR
 
 无需安装依赖，但 ES Modules 需要 HTTP 服务（不能直接双击 `index.html`）：
 
+默认方式（带 OpenCode Go 跨域中继，零依赖）：
+
 ```bash
 cd atoms-lab
-python3 -m http.server 8787
-# 打开 http://127.0.0.1:8787/
+node relay.mjs
+# 打开 http://127.0.0.1:8787/，设置里填 OpenCode Console API Key（oc_sk_...）
 ```
 
-或 `npm run serve`。打开后在设置里填入 OpenCode API Key 即可生成。
+`relay.mjs` 只监听 `127.0.0.1`，静态文件与 `/inference/go/openai/v1/chat/completions` 同源提供；请求体原样转发到 `https://opencode.ai/inference/go/openai/v1/chat/completions`，不存 Key、不记日志。页面检测到中继时自动使用同源 Base URL。
+
+仅需预览静态页（不调用 OpenCode）时，也可 `python3 -m http.server 8787` 或 `npm run serve`。
 
 ```bash
 npm test   # Node 单元测试（目录、供应商预设、请求构造、产物校验/内联、无确定性生成器）

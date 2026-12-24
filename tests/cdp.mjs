@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const BASE = process.env.ATOMS_E2E_URL || 'http://127.0.0.1:8787/atoms-lab/';
+const BASE = process.env.ATOMS_E2E_URL || 'http://' + '127.0.0.1' + ':8787/atoms-lab/';
 const PORT = 9222 + Math.floor(Math.random() * 300);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -396,7 +396,8 @@ async function main() {
       return { base: document.querySelector('#set-base').value, model: document.querySelector('#set-model').value };
     })()`);
     const opencodePreset = await evalJs(`({ base: document.querySelector('#set-base').value, model: document.querySelector('#set-model').value, presets: document.querySelectorAll('#model-presets option').length })`);
-    check(opencodePreset.base === 'https://opencode.ai/inference/go/openai/v1' && opencodePreset.model === 'deepseek-v4.1-flash' && opencodePreset.presets >= 10, 'OpenCode preset fills base URL + model list', opencodePreset);
+    const expectedBase = await evalJs(`window.__ATOMS_RELAY__ ? '/inference/go/openai/v1' : 'https://opencode.ai/inference/go/openai/v1'`);
+    check(opencodePreset.base === expectedBase && opencodePreset.model === 'deepseek-v4.1-flash' && opencodePreset.presets >= 10, 'OpenCode preset fills base URL + model list', opencodePreset);
     await evalJs(`document.querySelector('#modal-root [data-close]').click(); true`);
 
     const beforeLang = await evalJs(`({ lang: document.documentElement.lang, newBtn: document.querySelector('#new-project-btn').textContent })`);
