@@ -122,7 +122,7 @@ flowchart LR
 - **提交任务**：`POST /generate`，请求体 `{ prompt, lang?, files?, history? }` → `202 { task_id, status }`
 - **轮询任务**：`GET /tasks/:task_id` → `{ status, stage, progress: { round, max_rounds, tool_calls }, result }`
 - **结果字段**：`result.files`、`result.preview_html`、`result.validation`（`verdict` / `issues` / `duration_ms`）、`result.meta`（模型、轮次、工具调用数、耗时）
-- **前端处理**：整体超时 300s、轮询间隔 1.2s、可取消；进度映射为 trace 步骤；`preview_html` 优先作为预览 / 导出 / 分享产物；错误码（`rate_limited` / `daily_limit` / `busy` / `disabled` / `expired` / `payload_too_large` 等）映射为中文提示，失败不创建版本
+- **前端处理**：整体超时 300s、轮询间隔 2.5s、瞬时 `429 rate_limited` 指数退避重试、可取消；进度映射为 trace 步骤；`preview_html` 优先作为预览 / 导出 / 分享产物；错误码（`rate_limited` / `daily_limit` / `busy` / `disabled` / `expired` / `payload_too_large` 等）映射为中文提示，失败不创建版本
 - **配额与降级**：`localStorage` 写满时逐级剥离旧版本 `preview_html` 再裁剪旧版本并提示；分享链接超过 8000 字符且含 `preview_html` 时降级为只带三文件，接收方看到提示
 
 ### 2.4 BYOK：OpenCode 接入与 CORS
@@ -256,7 +256,7 @@ Agent 事件（`model-start / model-end / tool-start / tool-end`）直接投影�
 - 纯前端分享链接（gzip + base64url，超长自动降级并提示）、Remix、单文件 HTML 导出（优先 `preview_html`）、JSON 备份导入导出
 - 配额与存储降级：`localStorage` 写满逐级剥离 / 裁剪并提示；服务端配额 / 限流错误给出可读原因
 - 响应式：桌面三栏 / 移动抽屉 + Chat·Preview 切换；亮暗主题；中英双语界面
-- 自动化：25 组 Node 单测 + 无头 Chrome E2E（mock 模型与服务端，覆盖 BYOK 与服务端双路径）
+- 自动化：26 组 Node 单测 + 无头 Chrome E2E（mock 模型与服务端，覆盖 BYOK 与服务端双路径）
 
 ### 5.2 已知边界（未做 / 取舍）
 
@@ -307,7 +307,7 @@ cd atoms-lab
 npm test
 ```
 
-- **25 组 Node 单测**：模板目录、无确定性生成器、OpenCode 预设、`llmConfigured`、`buildInitialMessages` 历史裁剪与工作区注入、`executeTool` 白名单与错误返回、`runAgent` 正常工具循环、校验失败→修复→通过、超轮次与缺 `index.html`、`chatCompletion` 请求体与错误透传、`validateFiles`、`combineFiles`、编辑建议、语言检测；以及服务端 `submitAtomsTask` / `pollAtomsTask` / `runAtomsTask`、错误码映射、`runServerAgent` 进度与结果归一化、`previewHtml` 优先级、服务端校验跳过语法复检、设置默认服务端 / 兼容旧 BYOK 数据、版本元数据 / 分享降级 / 存储配额降级。
+- **26 组 Node 单测**：模板目录、无确定性生成器、OpenCode 预设、`llmConfigured`、`buildInitialMessages` 历史裁剪与工作区注入、`executeTool` 白名单与错误返回、`runAgent` 正常工具循环、校验失败→修复→通过、超轮次与缺 `index.html`、`chatCompletion` 请求体与错误透传、`validateFiles`、`combineFiles`、编辑建议、语言检测；以及服务端 `submitAtomsTask` / `pollAtomsTask` / `runAtomsTask`、错误码映射、`runServerAgent` 进度与结果归一化、`previewHtml` 优先级、服务端校验跳过语法复检、设置默认服务端 / 兼容旧 BYOK 数据、版本元数据 / 分享降级 / 存储配额降级。
 - **无头 Chrome E2E**（mock 模型按 `tool_calls` 驱动，mock 服务端按任务协议驱动）：首页、BYOK 配置模型 → 生成 → 预览交互与持久化、携带当前文件迭代、代码/历史面板、分享链接/打开/Remix、刷新恢复、OpenCode 预设、语言/主题、移动端布局、模型失败不产版本、无 Key 拦截；服务端模式（设置切换、`preview_html` 预览与持久化、导出/分享、错误码、超长分享降级）、无控制台错误。
 
 ### 6.3 浏览器端真实验证（BYOK 页面 UI 全链路）

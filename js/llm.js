@@ -56,7 +56,8 @@ export const REQUEST_TIMEOUT_MS = 180000;
 
 export const ATOMS_SERVER_BASE = 'https://api.roroll.fun/api/atoms';
 export const ATOMS_OVERALL_TIMEOUT_MS = 300000;
-export const ATOMS_POLL_INTERVAL_MS = 1200;
+export const ATOMS_POLL_INTERVAL_MS = 2500;
+export const ATOMS_POLL_429_RETRIES = 5;
 
 const ATOMS_ERROR_MESSAGES = {
   invalid_request: '请求参数无效，请检查输入后重试。',
@@ -115,31 +116,45 @@ function isAbortError(err, signal) {
   return !!(signal && signal.aborted) || !!(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
 }
 
-async function atomsFetchJson(url, options, signal) {
-  let text = '';
-  try {
-    const res = await fetch(url, Object.assign({}, options, { signal }));
-    text = await res.text();
-    let payload = null;
-    try { payload = text ? JSON.parse(text) : null; } catch (e) {}
-    if (!res.ok || (payload && payload.ok === false)) {
-      const errObj = payload && payload.error && typeof payload.error === 'object' ? payload.error : {};
-      const code = errObj.code || atomsCodeFromStatus(res.status);
-      const detail = errObj.message || (typeof (payload && payload.error) === 'string' ? payload.error : '') || text.slice(0, 200);
-      throw makeAtomsError(code, res.status, detail);
+async function atomsFetchJson(url, options, signal, retryOpts) {
+  const max429Retries = retryOpts && retryOpts.max429Retries ? retryOpts.max429Retries : 0;
+  const baseDelayMs = retryOpts && retryOpts.baseDelayMs ? retryOpts.baseDelayMs : 2000;
+  for (let attempt = 0; attempt <= max429Retries; attempt++) {
+    let text = '';
+    try {
+      let res;
+      try {
+        res = await fetch(url, Object.assign({}, options, { signal }));
+        text = await res.text();
+      } catch (err) {
+        if (isAbortError(err, signal)) throw makeAbortError();
+        throw makeAtomsError('network', 0, (err && err.message) || String(err));
+      }
+      let payload = null;
+      try { payload = text ? JSON.parse(text) : null; } catch (e) {}
+      if (!res.ok || (payload && payload.ok === false)) {
+        const errObj = payload && payload.error && typeof payload.error === 'object' ? payload.error : {};
+        const code = errObj.code || atomsCodeFromStatus(res.status);
+        const detail = errObj.message || (typeof (payload && payload.error) === 'string' ? payload.error : '') || text.slice(0, 200);
+        if (res.status === 429 && code === 'rate_limited' && attempt < max429Retries) {
+          await abortableSleep(Math.min(baseDelayMs * Math.pow(2, attempt), 12000), signal);
+          continue;
+        }
+        throw makeAtomsError(code, res.status, detail);
+      }
+      if (!payload || typeof payload !== 'object') {
+        throw makeAtomsError('invalid_response', res.status, 'invalid JSON response');
+      }
+      return payload;
+    } catch (err) {
+      if (err && err.name === 'AtomsServerError') throw err;
+      if (isAbortError(err, signal)) throw makeAbortError();
+      throw makeAtomsError('network', 0, (err && err.message) || String(err));
     }
-    if (!payload || typeof payload !== 'object') {
-      throw makeAtomsError('invalid_response', res.status, 'invalid JSON response');
-    }
-    return payload;
-  } catch (err) {
-    if (err && err.name === 'AtomsServerError') throw err;
-    if (isAbortError(err, signal)) throw makeAbortError();
-    throw makeAtomsError('network', 0, (err && err.message) || String(err));
   }
 }
 
-export async function submitAtomsTask({ baseUrl, prompt, files, history, lang, signal } = {}) {
+export async function submitAtomsTask({ baseUrl, prompt, files, history, lang, signal, retryBaseMs } = {}) {
   const base = normalizeAtomsBase(baseUrl);
   const body = { prompt: String(prompt == null ? '' : prompt) };
   if (lang === 'zh' || lang === 'en') body.lang = lang;
@@ -157,20 +172,20 @@ export async function submitAtomsTask({ baseUrl, prompt, files, history, lang, s
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }, signal);
+  }, signal, { max429Retries: 2, baseDelayMs: Number(retryBaseMs) > 0 ? Number(retryBaseMs) : 3000 });
   if (!payload.task_id || typeof payload.task_id !== 'string') {
     throw makeAtomsError('invalid_response', 202, 'missing task_id');
   }
   return { taskId: payload.task_id, status: payload.status || 'queued' };
 }
 
-export async function pollAtomsTask({ baseUrl, taskId, signal } = {}) {
+export async function pollAtomsTask({ baseUrl, taskId, signal, retryBaseMs } = {}) {
   const base = normalizeAtomsBase(baseUrl);
   if (!taskId) throw makeAtomsError('invalid_request', 400, 'missing task_id');
   const payload = await atomsFetchJson(base + '/tasks/' + encodeURIComponent(String(taskId)), {
     method: 'GET',
     headers: { Accept: 'application/json' },
-  }, signal);
+  }, signal, { max429Retries: ATOMS_POLL_429_RETRIES, baseDelayMs: Number(retryBaseMs) > 0 ? Number(retryBaseMs) : 2000 });
   const status = typeof payload.status === 'string' ? payload.status : 'unknown';
   let error = payload.error && typeof payload.error === 'object' ? payload.error : null;
   if (status === 'expired' && !error) error = { code: 'expired', message: 'task expired' };

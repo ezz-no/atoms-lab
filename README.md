@@ -106,7 +106,7 @@ flowchart LR
 - **提交任务**：`POST https://api.roroll.fun/api/atoms/generate`，请求体包含 `prompt`、`lang`、可选的 `files`（当前工作区文件）与 `history`（最近对话文字）；返回 `202 { task_id, status }`
 - **轮询进度**：`GET https://api.roroll.fun/api/atoms/tasks/:task_id`，返回 `status`（`queued` / `running` / `succeeded` / `failed` / `expired`）、`stage`、`progress`（`round` / `max_rounds` / `tool_calls`）；前端把进度映射为实时 trace 步骤
 - **结果结构**：`result.files`、自包含 `result.preview_html`、`result.validation`（`verdict` / `issues` / `duration_ms`）、`result.meta`（模型、轮次、工具调用数、耗时）
-- **超时与取消**：整体超时 300s、轮询间隔 1.2s，trace 提供取消按钮；网络 / 超时 / 轮次失败不创建版本
+- **超时与取消**：整体超时 300s、轮询间隔 2.5s，遇到瞬时 `429 rate_limited` 时指数退避重试（最多 5 次，提交任务最多重试 2 次），trace 提供取消按钮；网络 / 超时 / 轮次失败不创建版本
 - **配额与错误**：`rate_limited` / `daily_limit` / `busy` / `disabled` / `expired` / `payload_too_large` 等错误码映射为中文提示，并建议稍后重试或改用 BYOK
 - **大预览落盘**：`localStorage` 写满时先剥离旧版本的 `preview_html`，仍不够再裁剪旧版本，并在界面提示；分享链接超过 8000 字符时降级为只携带三文件，接收方看到「使用内联运行时」提示
 
@@ -187,7 +187,7 @@ flowchart TD
 - 纯前端分享链接（gzip + base64url，超长自动降级并提示）、Remix、单文件 HTML 导出（优先 `preview_html`）、JSON 备份导入导出
 - 配额与存储降级：`localStorage` 写满逐级剥离 / 裁剪并提示；服务端配额 / 限流错误给出可读原因
 - 响应式：桌面三栏 / 移动抽屉 + Chat·Preview 切换；亮暗主题；中英双语界面
-- 自动化：25 组 Node 单测（含服务端提交 / 轮询 / 错误映射 / 进度映射 / `preview_html` / 分享与存储降级）+ 无头 Chrome E2E（mock 模型与服务端，验证 BYOK 与服务端双路径、生成/迭代/分享/降级/持久化/移动端/错误不产版本）
+- 自动化：26 组 Node 单测（含服务端提交 / 轮询 / 错误映射 / 进度映射 / `preview_html` / 分享与存储降级）+ 无头 Chrome E2E（mock 模型与服务端，验证 BYOK 与服务端双路径、生成/迭代/分享/降级/持久化/移动端/错误不产版本）
 
 ### 已知边界（未做 / 取舍）
 

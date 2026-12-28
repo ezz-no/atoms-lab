@@ -343,7 +343,7 @@ test('submitAtomsTask maps server error codes to readable Chinese messages', asy
   ];
   for (const [status, body, code, re] of cases) {
     await withMockFetch(async () => new Response(JSON.stringify(body), { status }), async () => {
-      await assert.rejects(() => llm.submitAtomsTask({ baseUrl: 'http://x/atoms', prompt: 'p' }), (err) => {
+      await assert.rejects(() => llm.submitAtomsTask({ baseUrl: 'http://x/atoms', prompt: 'p', retryBaseMs: 1 }), (err) => {
         assert.equal(err.name, 'AtomsServerError');
         assert.equal(err.code, code);
         assert.equal(err.status, status);
@@ -353,13 +353,13 @@ test('submitAtomsTask maps server error codes to readable Chinese messages', asy
     });
   }
   await withMockFetch(async () => new Response('not json', { status: 503 }), async () => {
-    await assert.rejects(() => llm.submitAtomsTask({ baseUrl: 'http://x/atoms', prompt: 'p' }), (err) => {
+    await assert.rejects(() => llm.submitAtomsTask({ baseUrl: 'http://x/atoms', prompt: 'p', retryBaseMs: 1 }), (err) => {
       assert.equal(err.code, 'internal');
       return true;
     });
   });
   await withMockFetch(async () => { throw new TypeError('fetch failed'); }, async () => {
-    await assert.rejects(() => llm.submitAtomsTask({ baseUrl: 'http://x/atoms', prompt: 'p' }), (err) => {
+    await assert.rejects(() => llm.submitAtomsTask({ baseUrl: 'http://x/atoms', prompt: 'p', retryBaseMs: 1 }), (err) => {
       assert.equal(err.code, 'network');
       assert.match(err.message, /无法连接/);
       return true;
@@ -409,6 +409,33 @@ test('pollAtomsTask parses progress/result and expired status', async () => {
       return true;
     });
   });
+});
+
+test('pollAtomsTask backs off on transient 429 rate_limited and surfaces other 429 codes', async () => {
+  let calls = 0;
+  await withMockFetch(async () => {
+    calls += 1;
+    if (calls <= 2) {
+      return new Response(JSON.stringify({ ok: false, error: { code: 'rate_limited', message: 'too many queries, please retry later' } }), { status: 429 });
+    }
+    return new Response(JSON.stringify({ ok: true, task_id: 't9', status: 'succeeded', stage: 'done', result: { summary: 'ok' } }), { status: 200 });
+  }, async () => {
+    const task = await llm.pollAtomsTask({ baseUrl: 'http://x/atoms', taskId: 't9', retryBaseMs: 1 });
+    assert.equal(task.status, 'succeeded');
+    assert.equal(calls, 3);
+  });
+  assert.equal(llm.ATOMS_POLL_INTERVAL_MS, 2500);
+  calls = 0;
+  await withMockFetch(async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ ok: false, error: { code: 'daily_limit', message: 'done' } }), { status: 429 });
+  }, async () => {
+    await assert.rejects(() => llm.pollAtomsTask({ baseUrl: 'http://x/atoms', taskId: 't9', retryBaseMs: 1 }), (err) => {
+      assert.equal(err.code, 'daily_limit');
+      return true;
+    });
+  });
+  assert.equal(calls, 1);
 });
 
 test('runAtomsTask polls until success, emits progress and supports timeout/abort', async () => {
