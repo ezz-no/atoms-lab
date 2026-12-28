@@ -172,8 +172,45 @@ async function main() {
   let mockMode = 'ok';
   let mockDark = false;
   let serverMockMode = 'ok';
+  let galleryMode = 'ok';
   const serverTasks = new Map();
   let serverTaskSeq = 0;
+  const galleryPreviewHtml = (id, title) => `<!doctype html>
+<html><head><meta charset="utf-8"><title>${title}</title><style>body{font-family:system-ui;padding:24px}#gallery-marker{color:#e2542c}</style></head>
+<body><h1 id="gallery-marker">GALLERY_PREVIEW_${id}</h1><p id="gallery-ready">booting</p>
+<script>document.getElementById('gallery-ready').textContent = 'gallery-preview-ok';</script></body></html>`;
+  const galleryApps = [
+    {
+      id: 'gal-1',
+      prompt: '用 React 写一个 2048 游戏',
+      lang: 'zh',
+      app_type: 'react',
+      files: [
+        { path: 'index.html', content: '<!doctype html><html><body><div id="root"></div><script src="app.js"></script></body></html>' },
+        { path: 'styles.css', content: 'body{margin:0}' },
+        { path: 'app.js', content: 'const App = () => <h1>2048</h1>;' },
+      ],
+      preview_html: galleryPreviewHtml('gal-1', '2048'),
+      validation: { verdict: 'pass', issues: [], duration_ms: 30 },
+      meta: { model: 'opencode/hy4-flash', rounds: 3, tool_calls: 5, duration_ms: 2100 },
+      created_at: new Date(Date.now() - 60000).toISOString(),
+    },
+    {
+      id: 'gal-2',
+      prompt: '做一个简单的任务清单应用',
+      lang: 'zh',
+      app_type: 'vanilla',
+      files: [
+        { path: 'index.html', content: '<!doctype html><html><body><h1>Todo</h1><script src="app.js"></script></body></html>' },
+        { path: 'styles.css', content: 'body{margin:0}' },
+        { path: 'app.js', content: 'console.log("todo");' },
+      ],
+      preview_html: galleryPreviewHtml('gal-2', 'Todo'),
+      validation: { verdict: 'pass', issues: [], duration_ms: 12 },
+      meta: { model: 'opencode/hy4-flash', rounds: 2, tool_calls: 4, duration_ms: 1500 },
+      created_at: new Date(Date.now() - 120000).toISOString(),
+    },
+  ];
   const mockServer = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', '*');
@@ -234,6 +271,48 @@ async function main() {
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(payload));
+        return;
+      }
+      if (urlPath === '/atoms/apps' && req.method === 'GET') {
+        if (galleryMode === 'disabled') {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: { code: 'disabled', message: 'gallery disabled' } }));
+          return;
+        }
+        const u = new URL(req.url, 'http://127.0.0.1');
+        const limit = Math.min(50, Math.max(1, Number(u.searchParams.get('limit')) || 20));
+        const offset = Math.max(0, Number(u.searchParams.get('offset')) || 0);
+        const all = galleryApps.map((a) => ({
+          id: a.id,
+          prompt: a.prompt,
+          app_type: a.app_type,
+          created_at: a.created_at,
+          model: a.meta.model,
+          rounds: a.meta.rounds,
+          tool_calls: a.meta.tool_calls,
+          duration_ms: a.meta.duration_ms,
+          preview_bytes: a.preview_html.length,
+          verdict: a.validation.verdict,
+        }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, apps: all.slice(offset, offset + limit), total: all.length, limit, offset }));
+        return;
+      }
+      if (urlPath.startsWith('/atoms/apps/') && req.method === 'GET') {
+        if (galleryMode === 'disabled') {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: { code: 'disabled', message: 'gallery disabled' } }));
+          return;
+        }
+        const id = decodeURIComponent(urlPath.slice('/atoms/apps/'.length));
+        const app = galleryApps.find((a) => a.id === id);
+        if (!app) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: { code: 'not_found', message: 'app not found' } }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, ...app }));
         return;
       }
       if (mockMode === 'error') {
@@ -786,6 +865,77 @@ async function main() {
       return { text: last ? last.textContent : '', ver: document.querySelector('#ver-count').textContent };
     })()`);
     check(/inline runtime|内联运行时/i.test(degradedRemix.text) && degradedRemix.ver === '1', 'remixed degraded app warns and creates version', degradedRemix);
+
+    console.log('10g) Gallery: list, read-only preview, remix and disabled state');
+    const projectsBeforeGallery = await evalJs(`document.querySelectorAll('#project-list .project-item').length`);
+    await evalJs(`document.querySelector('#gallery-btn').click(); true`);
+    await waitUntil(() => !document.querySelector('#gallery').hidden
+      && document.querySelectorAll('#gallery-grid .gal-card').length === 2, 'gallery cards loaded', 15000);
+    const galleryList = await evalJs(`({
+      cards: document.querySelectorAll('#gallery-grid .gal-card').length,
+      prompts: Array.from(document.querySelectorAll('#gallery-grid .gal-prompt')).map(x => x.textContent),
+      types: Array.from(document.querySelectorAll('#gallery-grid .gal-type')).map(x => x.textContent),
+      leaksPreview: document.querySelector('#gallery-grid').innerHTML.includes('preview_html'),
+      hash: location.hash,
+    })`);
+    check(galleryList.cards === 2 && /2048/.test(galleryList.prompts.join(' ')) && /任务清单/.test(galleryList.prompts.join(' ')), 'gallery lists public apps', galleryList.prompts);
+    check(galleryList.types.includes('react') && galleryList.types.includes('vanilla'), 'gallery shows app types', galleryList.types);
+    check(!galleryList.leaksPreview, 'gallery cards do not include preview_html');
+    await shot('gallery-list.png');
+
+    await evalJs(`document.querySelector('#gallery-grid [data-gallery-app="gal-1"]').click(); true`);
+    await waitUntilExpr(`(() => {
+      const f = document.querySelector('#gallery-frame');
+      return !document.querySelector('#gallery-detail').hidden && f && f.srcdoc.includes('GALLERY_PREVIEW_gal-1')
+        && f.contentDocument && f.contentDocument.querySelector('#gallery-marker');
+    })()`, 'gallery detail preview rendered', 15000);
+    const galleryDetail = await evalJs(`({
+      marker: document.querySelector('#gallery-frame').contentDocument.querySelector('#gallery-marker').textContent,
+      ready: document.querySelector('#gallery-frame').contentDocument.querySelector('#gallery-ready').textContent,
+      remixDisabled: document.querySelector('#gallery-remix-btn').disabled,
+      title: document.querySelector('#gallery-detail-title').textContent,
+    })`);
+    check(galleryDetail.marker === 'GALLERY_PREVIEW_gal-1' && galleryDetail.ready === 'gallery-preview-ok', 'gallery detail renders preview_html in iframe', galleryDetail);
+    check(galleryDetail.remixDisabled === false && /2048/.test(galleryDetail.title), 'gallery detail offers remix', galleryDetail.title);
+    await shot('gallery-detail.png');
+
+    await evalJs(`document.querySelector('#gallery-remix-btn').click(); true`);
+    await waitUntil(() => document.querySelector('#gallery').hidden && !document.querySelector('#workspace').hidden
+      && document.querySelector('#ver-count') && document.querySelector('#ver-count').textContent === '1', 'gallery remix imported', 15000);
+    const galleryRemix = await evalJs(`(() => {
+      const db = JSON.parse(localStorage.getItem('atomslab.db.v1') || '{}');
+      const p = (db.projects || [])[0] || {};
+      const stored = localStorage.getItem('atomslab.db.v1') || '';
+      return {
+        projects: document.querySelectorAll('#project-list .project-item').length,
+        ver: document.querySelector('#ver-count').textContent,
+        badge: document.querySelector('#top-badge').textContent,
+        title: document.querySelector('#top-project-title').textContent,
+        stored,
+      };
+    })()`);
+    check(galleryRemix.projects === projectsBeforeGallery + 1, 'gallery remix creates a local project', galleryRemix.projects);
+    check(galleryRemix.ver === '1' && galleryRemix.stored.includes('GALLERY_PREVIEW_gal-1'), 'gallery remix imports files and previewHtml', galleryRemix.badge);
+    await shot('gallery-remixed.png');
+
+    galleryMode = 'disabled';
+    await evalJs(`(() => {
+      document.querySelector('#lang-btn').click();
+      document.querySelector('#gallery-btn').click();
+      return true;
+    })()`);
+    await sleep(120);
+    await evalJs(`document.querySelector('#gallery-refresh').click(); true`);
+    await waitUntil(() => {
+      const st = document.querySelector('#gallery-state');
+      return st && !st.hidden && /关闭|disabled/i.test(st.textContent);
+    }, 'gallery disabled state shown', 15000);
+    const galleryDisabled = await evalJs(`({
+      state: document.querySelector('#gallery-state').textContent,
+      cards: document.querySelectorAll('#gallery-grid .gal-card').length,
+    })`);
+    check(/关闭/.test(galleryDisabled.state) && galleryDisabled.cards === 0, 'gallery disabled state uses Chinese copy and clears cards', galleryDisabled);
+    galleryMode = 'ok';
 
     console.log('11) Console errors');
     const realErrors = consoleErrors.filter((e) => !/favicon\.ico/.test(e) && !/status of (404|429|500)/.test(e));

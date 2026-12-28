@@ -117,6 +117,28 @@ const I18N = {
     exported: 'Exported standalone HTML',
     generationError: 'The model failed to generate an app. Check Settings for details.',
     validationWarning: 'Validation warnings: ',
+    gallery: 'Gallery',
+    galleryTag: 'Public apps',
+    galleryEyebrow: 'PUBLIC GALLERY',
+    galleryTitle: 'Gallery',
+    gallerySub: 'Apps generated on the Atoms server, visible to everyone. Open one to preview it, or remix it into your own workspace.',
+    galleryRefresh: 'Refresh',
+    galleryLoading: 'Loading public apps…',
+    galleryEmpty: 'No public apps yet — generate one and it will appear here.',
+    galleryDisabled: 'The public gallery is currently disabled on the server.',
+    galleryError: 'Could not load the gallery. Please retry.',
+    galleryLoadMore: 'Load more',
+    galleryBack: 'Back',
+    galleryRemix: 'Remix into my projects',
+    galleryDetailLoading: 'Loading preview…',
+    galleryDetailMissing: 'This app does not exist or was removed.',
+    galleryDetailError: 'Could not load this app preview.',
+    galleryRemixed: 'Remixed into your projects',
+    galleryRemixFailed: 'Could not remix this app.',
+    galleryPass: 'pass',
+    galleryFail: 'fail',
+    galleryUnknown: 'unverified',
+    galleryPreview: 'preview',
     languageLabel: '中',
   },
   zh: {
@@ -229,6 +251,28 @@ const I18N = {
     exported: '已导出单文件 HTML',
     generationError: '模型生成失败，请到设置中检查配置与错误信息。',
     validationWarning: '校验存在告警：',
+    gallery: '作品广场',
+    galleryTag: '公开作品',
+    galleryEyebrow: '公开作品广场',
+    galleryTitle: '作品广场',
+    gallerySub: '这里展示 Atoms 服务端成功生成的应用，所有人可见。点开可只读预览，也可以一键 Remix 到自己的项目里继续修改。',
+    galleryRefresh: '刷新',
+    galleryLoading: '正在加载公开作品…',
+    galleryEmpty: '还没有公开作品，去生成一个吧。',
+    galleryDisabled: '作品广场当前已关闭（服务端未开启）。',
+    galleryError: '加载作品广场失败，请稍后重试。',
+    galleryLoadMore: '加载更多',
+    galleryBack: '返回广场',
+    galleryRemix: 'Remix 到我的项目',
+    galleryDetailLoading: '正在加载预览…',
+    galleryDetailMissing: '该作品不存在或已被移除。',
+    galleryDetailError: '加载作品预览失败，请稍后重试。',
+    galleryRemixed: '已 Remix 到我的项目',
+    galleryRemixFailed: 'Remix 失败，该作品无法导入。',
+    galleryPass: '通过',
+    galleryFail: '未通过',
+    galleryUnknown: '未验证',
+    galleryPreview: '预览',
     languageLabel: 'EN',
   },
 };
@@ -246,6 +290,22 @@ const state = {
   cancels: new Map(),
   share: null,
   mobileView: 'chat',
+  gallery: {
+    open: false,
+    loaded: false,
+    loading: false,
+    items: [],
+    total: 0,
+    offset: 0,
+    limit: 20,
+    error: '',
+    disabled: false,
+    selectedId: null,
+    detail: null,
+    detailLoading: false,
+    detailError: '',
+    detailFrameKey: '',
+  },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -436,6 +496,9 @@ function clearComposer() {
 function navigateHome() {
   state.currentId = null;
   state.share = null;
+  state.gallery.open = false;
+  state.gallery.selectedId = null;
+  state.gallery.detail = null;
   state.tab = 'preview';
   state.previewKey = null;
   state.mobileView = 'chat';
@@ -449,6 +512,9 @@ function selectProject(id) {
   if (!p) return;
   state.currentId = id;
   state.share = null;
+  state.gallery.open = false;
+  state.gallery.selectedId = null;
+  state.gallery.detail = null;
   state.tab = 'preview';
   state.activeFile = 'index.html';
   state.previewKey = null;
@@ -462,10 +528,19 @@ function selectProject(id) {
 function routeFromHash() {
   const hash = location.hash || '';
   if (hash.startsWith('#share=')) {
+    state.gallery.open = false;
     openSharePayload(hash.slice(7));
     return;
   }
   state.share = null;
+  if (hash === '#gallery') {
+    state.currentId = null;
+    state.gallery.open = true;
+    renderAll();
+    if (!state.gallery.loaded) loadGallery({ reset: true });
+    return;
+  }
+  state.gallery.open = false;
   if (hash.startsWith('#p=')) {
     const id = decodeURIComponent(hash.slice(3));
     if (store.getProject(state.db, id)) {
@@ -502,6 +577,9 @@ async function createAndRun(prompt) {
   persist();
   state.currentId = project.id;
   state.share = null;
+  state.gallery.open = false;
+  state.gallery.selectedId = null;
+  state.gallery.detail = null;
   state.tab = 'preview';
   state.activeFile = 'index.html';
   state.previewKey = null;
@@ -1049,14 +1127,27 @@ function renderAll() {
   renderSidebar();
   const project = currentProject();
   const sharing = !!state.share;
+  const galleryOpen = !!state.gallery.open && !sharing && !project;
   $('#share-view').hidden = !sharing;
-  $('#home').hidden = !!project || sharing;
-  $('#workspace').hidden = !project || sharing;
+  $('#home').hidden = !!project || sharing || galleryOpen;
+  $('#gallery').hidden = !galleryOpen;
+  $('#workspace').hidden = !project || sharing || galleryOpen;
+  const galleryBtn = $('#gallery-btn');
+  if (galleryBtn) galleryBtn.classList.toggle('on', galleryOpen);
   if (sharing) {
     $('#top-project-title').textContent = 'Atoms Lab';
     $('#top-badge').hidden = true;
     $('#share-btn').hidden = true;
     $('#export-btn').hidden = true;
+    return;
+  }
+  if (galleryOpen) {
+    document.title = t('gallery') + ' — Atoms Lab';
+    $('#top-project-title').textContent = t('gallery');
+    $('#top-badge').hidden = true;
+    $('#share-btn').hidden = true;
+    $('#export-btn').hidden = true;
+    renderGallery();
     return;
   }
   if (project) {
@@ -1391,6 +1482,294 @@ function remixCurrentShare() {
   showToast(t('remixed'));
 }
 
+function timeMs(value) {
+  if (typeof value === 'number') return value;
+  const n = Date.parse(String(value || ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function openGallery() {
+  state.currentId = null;
+  state.share = null;
+  state.gallery.open = true;
+  closeSidebar();
+  history.replaceState(null, '', location.pathname + location.search + '#gallery');
+  renderAll();
+  if (!state.gallery.loaded) loadGallery({ reset: true });
+}
+
+async function loadGallery({ reset = false } = {}) {
+  const g = state.gallery;
+  if (g.loading) return;
+  if (reset) {
+    g.items = [];
+    g.total = 0;
+    g.offset = 0;
+    g.error = '';
+    g.disabled = false;
+    g.loaded = true;
+    g.selectedId = null;
+    g.detail = null;
+    g.detailError = '';
+    g.detailLoading = false;
+  }
+  g.loading = true;
+  renderGallery();
+  try {
+    const out = await llm.listAtomsApps({
+      baseUrl: serverBaseUrl(),
+      limit: g.limit,
+      offset: g.offset,
+    });
+    const incoming = Array.isArray(out.apps) ? out.apps : [];
+    g.items = reset ? incoming : g.items.concat(incoming);
+    g.total = Number.isFinite(out.total) ? out.total : g.items.length;
+    g.offset = g.items.length;
+    g.error = '';
+    g.disabled = false;
+  } catch (err) {
+    if (err && err.code === 'disabled') {
+      g.disabled = true;
+      g.error = t('galleryDisabled');
+    } else {
+      g.error = t('galleryError');
+    }
+  } finally {
+    g.loading = false;
+    renderGallery();
+  }
+}
+
+function galleryCardHtml(app) {
+  const id = String(app.id || '');
+  const prompt = String(app.prompt || '').trim() || t('untitled');
+  const appType = String(app.app_type || 'app');
+  const verdict = String(app.verdict || 'unknown');
+  const verdictClass = verdict === 'pass' || verdict === 'fail' ? verdict : 'unknown';
+  const verdictLabel = verdict === 'pass' ? t('galleryPass') : verdict === 'fail' ? t('galleryFail') : t('galleryUnknown');
+  const ts = timeMs(app.created_at);
+  const when = ts ? formatRelative(ts, state.uiLang) : '';
+  const whenFull = ts ? formatDate(ts, state.uiLang) : '';
+  const bytes = Math.max(0, Number(app.preview_bytes) || 0);
+  const kb = bytes >= 1024 ? (bytes / 1024).toFixed(1) + ' KB' : bytes + ' B';
+  const metaParts = [];
+  if (when) metaParts.push('<span title="' + escapeHtml(whenFull) + '">' + escapeHtml(when) + '</span>');
+  if (app.model) metaParts.push('<span>' + escapeHtml(String(app.model)) + '</span>');
+  metaParts.push('<span>' + escapeHtml((Number(app.rounds) || 0) + 'r · ' + (Number(app.tool_calls) || 0) + 't') + '</span>');
+  metaParts.push('<span>' + escapeHtml(t('galleryPreview') + ' ' + kb) + '</span>');
+  return `<button type="button" class="gal-card" data-gallery-app="${escapeHtml(id)}">
+    <span class="gal-card-top">
+      <span class="gal-type ${appType === 'react' ? 'react' : 'vanilla'}">${escapeHtml(appType)}</span>
+      <span class="gal-verdict ${verdictClass}">${escapeHtml(verdictLabel)}</span>
+    </span>
+    <span class="gal-prompt">${escapeHtml(prompt)}</span>
+    <span class="gal-meta">${metaParts.join('')}</span>
+  </button>`;
+}
+
+function renderGalleryDetail() {
+  const g = state.gallery;
+  const panel = $('#gallery-detail');
+  const titleEl = $('#gallery-detail-title');
+  const metaEl = $('#gallery-detail-meta');
+  const stateEl = $('#gallery-detail-state');
+  const frame = $('#gallery-frame');
+  const remixBtn = $('#gallery-remix-btn');
+  if (!panel || !titleEl || !metaEl || !stateEl || !frame || !remixBtn) return;
+  if (!g.selectedId) {
+    panel.hidden = true;
+    frame.srcdoc = '';
+    return;
+  }
+  panel.hidden = false;
+  const item = g.items.find((x) => x.id === g.selectedId);
+  const fallbackTitle = item ? String(item.prompt || '').trim() : '';
+  if (g.detailLoading) {
+    titleEl.textContent = fallbackTitle || t('galleryDetailLoading');
+    metaEl.textContent = '';
+    stateEl.hidden = false;
+    stateEl.className = 'gallery-state';
+    stateEl.textContent = t('galleryDetailLoading');
+    frame.hidden = true;
+    remixBtn.disabled = true;
+    return;
+  }
+  if (g.detailError) {
+    titleEl.textContent = fallbackTitle || t('galleryDetailError');
+    metaEl.textContent = '';
+    stateEl.hidden = false;
+    stateEl.className = 'gallery-state error';
+    stateEl.textContent = g.detailError;
+    frame.hidden = true;
+    remixBtn.disabled = true;
+    return;
+  }
+  const d = g.detail;
+  if (!d) {
+    panel.hidden = true;
+    return;
+  }
+  const prompt = String(d.prompt || '').trim() || fallbackTitle || t('untitled');
+  titleEl.textContent = prompt;
+  titleEl.title = prompt;
+  const ts = timeMs(d.created_at);
+  const meta = d.meta && typeof d.meta === 'object' ? d.meta : {};
+  const verdict = d.validation && typeof d.validation === 'object' ? d.validation.verdict : '';
+  const metaParts = [];
+  if (d.app_type) metaParts.push(String(d.app_type));
+  if (meta.model) metaParts.push(String(meta.model));
+  if (ts) metaParts.push(formatDate(ts, state.uiLang));
+  if (verdict) metaParts.push(verdict);
+  if (meta.rounds != null) metaParts.push((Number(meta.rounds) || 0) + ' rounds');
+  if (meta.tool_calls != null) metaParts.push((Number(meta.tool_calls) || 0) + ' calls');
+  metaEl.textContent = metaParts.join(' · ');
+  stateEl.hidden = true;
+  stateEl.textContent = '';
+  frame.hidden = false;
+  remixBtn.disabled = false;
+  const preview = typeof d.preview_html === 'string' && d.preview_html.trim()
+    ? d.preview_html
+    : catalog.previewHtmlFor(Array.isArray(d.files) ? d.files : []);
+  const key = String(d.id || '') + ':' + preview.length;
+  if (g.detailFrameKey !== key) {
+    g.detailFrameKey = key;
+    frame.srcdoc = preview;
+  }
+}
+
+function renderGallery() {
+  const g = state.gallery;
+  const section = $('#gallery');
+  if (!section) return;
+  section.hidden = !g.open;
+  if (!g.open) return;
+  const stateEl = $('#gallery-state');
+  const grid = $('#gallery-grid');
+  const more = $('#gallery-load-more');
+  let stateMsg = '';
+  let stateCls = 'gallery-state';
+  if (g.loading && !g.items.length) {
+    stateMsg = t('galleryLoading');
+  } else if (g.disabled) {
+    stateMsg = t('galleryDisabled');
+    stateCls = 'gallery-state error';
+  } else if (g.error) {
+    stateMsg = g.error;
+    stateCls = 'gallery-state error';
+  } else if (g.loaded && !g.loading && !g.items.length) {
+    stateMsg = t('galleryEmpty');
+  }
+  if (stateEl) {
+    stateEl.hidden = !stateMsg;
+    stateEl.className = stateCls;
+    stateEl.textContent = stateMsg;
+  }
+  if (grid) grid.innerHTML = g.items.map(galleryCardHtml).join('');
+  if (more) {
+    const hasMore = !g.disabled && !g.error && g.items.length < g.total;
+    more.hidden = !hasMore;
+    more.disabled = g.loading;
+  }
+  renderGalleryDetail();
+}
+
+async function openGalleryApp(id) {
+  if (!id) return;
+  const g = state.gallery;
+  g.selectedId = id;
+  g.detail = null;
+  g.detailError = '';
+  g.detailLoading = true;
+  g.detailFrameKey = '';
+  renderGallery();
+  try {
+    const detail = await llm.getAtomsApp({ baseUrl: serverBaseUrl(), id });
+    if (g.selectedId !== id) return;
+    g.detail = detail;
+  } catch (err) {
+    if (g.selectedId !== id) return;
+    if (err && err.code === 'disabled') g.detailError = t('galleryDisabled');
+    else if (err && err.code === 'not_found') g.detailError = t('galleryDetailMissing');
+    else g.detailError = t('galleryDetailError');
+  } finally {
+    if (g.selectedId === id) {
+      g.detailLoading = false;
+      renderGallery();
+    }
+  }
+}
+
+function closeGalleryDetail() {
+  const g = state.gallery;
+  g.selectedId = null;
+  g.detail = null;
+  g.detailError = '';
+  g.detailLoading = false;
+  g.detailFrameKey = '';
+  renderGallery();
+}
+
+function remixGalleryApp() {
+  const g = state.gallery;
+  const detail = g.detail;
+  if (!detail) return;
+  let imported = null;
+  try {
+    imported = store.publicAppToImport(detail);
+  } catch (err) {
+    imported = null;
+  }
+  if (!imported) {
+    showToast(t('galleryRemixFailed'));
+    return;
+  }
+  const lang = (imported.spec && (imported.spec.lang === 'zh' || imported.spec.lang === 'en')) ? imported.spec.lang : 'en';
+  const title = imported.title || t('untitled');
+  const project = store.createProject(title, lang);
+  const baseSummary = imported.summary || pickLang('已从作品广场复刻该应用。', 'Remixed from the public gallery.', lang);
+  const summary = baseSummary + (imported.preview_degraded ? '\n' + t('remixDegraded') : '');
+  const spec = Object.assign({}, imported.spec || {});
+  spec.title = title;
+  spec.lang = lang;
+  if (!spec.provider) spec.provider = 'atoms-gallery';
+  const meta = imported.meta && typeof imported.meta === 'object' ? imported.meta : null;
+  const model = (meta && meta.model) || 'Public app';
+  const version = store.appendVersion(project, {
+    prompt: String(detail.prompt || ''),
+    summary,
+    plan: [],
+    files: imported.files,
+    previewHtml: imported.previewHtml || '',
+    validation: imported.validation || null,
+    meta,
+    spec,
+    source: 'remix',
+    model,
+  });
+  store.addMessage(project, 'agent', summary, {
+    versionId: version.id, idx: 1, steps: [], plan: [], source: 'remix', model,
+  });
+  project.title = title;
+  project.idea = String(detail.prompt || '');
+  state.db.projects.unshift(project);
+  persist();
+  g.open = false;
+  g.selectedId = null;
+  g.detail = null;
+  g.detailError = '';
+  g.detailLoading = false;
+  g.detailFrameKey = '';
+  state.share = null;
+  state.currentId = project.id;
+  state.tab = 'preview';
+  state.activeFile = 'index.html';
+  state.previewKey = null;
+  state.mobileView = 'preview';
+  history.replaceState(null, '', location.pathname + location.search + '#p=' + project.id);
+  renderAll();
+  showToast(imported.preview_degraded ? t('remixDegraded') : t('galleryRemixed'));
+}
+
 function bindEvents() {
   $('#brand-btn').addEventListener('click', navigateHome);
 
@@ -1434,6 +1813,22 @@ function bindEvents() {
   }
   $('#template-list').addEventListener('click', onTemplateClick);
   $('#home-templates').addEventListener('click', onTemplateClick);
+
+  const galleryBtn = $('#gallery-btn');
+  if (galleryBtn) galleryBtn.addEventListener('click', openGallery);
+  const galleryRefresh = $('#gallery-refresh');
+  if (galleryRefresh) galleryRefresh.addEventListener('click', () => loadGallery({ reset: true }));
+  const galleryMore = $('#gallery-load-more');
+  if (galleryMore) galleryMore.addEventListener('click', () => loadGallery());
+  const galleryGrid = $('#gallery-grid');
+  if (galleryGrid) galleryGrid.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-gallery-app]');
+    if (card) openGalleryApp(card.getAttribute('data-gallery-app'));
+  });
+  const galleryClose = $('#gallery-detail-close');
+  if (galleryClose) galleryClose.addEventListener('click', closeGalleryDetail);
+  const galleryRemix = $('#gallery-remix-btn');
+  if (galleryRemix) galleryRemix.addEventListener('click', remixGalleryApp);
 
   $('#settings-btn').addEventListener('click', openSettingsModal);
   $('#about-btn').addEventListener('click', openAboutModal);

@@ -20,6 +20,7 @@
       <button id="sidebar-close" class="icon-btn mobile-only" type="button" aria-label="Close">×</button>
     </div>
     <button id="new-project-btn" class="new-btn" type="button"><span>＋</span><span data-i18n="newApp">New app</span></button>
+    <button id="gallery-btn" class="gallery-btn" type="button"><span class="gb-ico">▦</span><span class="gb-text"><b data-i18n="gallery">Gallery</b><small data-i18n="galleryTag">Public apps</small></span></button>
     <div class="side-scroll">
       <div class="side-label"><span data-i18n="projects">Projects</span><span id="project-count" class="count-pill">0</span></div>
       <div id="project-list" class="project-list"></div>
@@ -78,6 +79,36 @@
         </div>
         <div class="home-foot">
           <span>◉</span><span data-i18n="homeFoot">Static site · localStorage persistence · default: Atoms server agent · optional: bring-your-own model key</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery" class="gallery" hidden>
+      <div class="gallery-inner">
+        <div class="gallery-head">
+          <div class="gallery-head-text">
+            <div class="hero-eyebrow" data-i18n="galleryEyebrow">PUBLIC GALLERY</div>
+            <h2 data-i18n="galleryTitle">Gallery</h2>
+            <p class="gallery-sub" data-i18n="gallerySub">Apps generated on the Atoms server, visible to everyone. Open one to preview it, or remix it into your own workspace.</p>
+          </div>
+          <button id="gallery-refresh" class="btn sm" type="button">↻ <span data-i18n="galleryRefresh">Refresh</span></button>
+        </div>
+        <div id="gallery-state" class="gallery-state" hidden></div>
+        <div id="gallery-grid" class="gallery-grid"></div>
+        <div class="gallery-more"><button id="gallery-load-more" class="btn" type="button" hidden data-i18n="galleryLoadMore">Load more</button></div>
+      </div>
+      <div id="gallery-detail" class="gallery-detail" hidden>
+        <div class="gd-panel">
+          <div class="gd-head">
+            <button id="gallery-detail-close" class="btn sm" type="button">← <span data-i18n="galleryBack">Back</span></button>
+            <div id="gallery-detail-title" class="gd-title"></div>
+            <button id="gallery-remix-btn" class="btn primary sm" type="button"><span data-i18n="galleryRemix">Remix into my projects</span></button>
+          </div>
+          <div id="gallery-detail-meta" class="gd-meta"></div>
+          <div class="gd-frame-wrap">
+            <div id="gallery-detail-state" class="gallery-state" hidden></div>
+            <iframe id="gallery-frame" class="gd-frame" title="Public app preview" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
+          </div>
         </div>
       </div>
     </section>

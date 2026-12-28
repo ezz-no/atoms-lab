@@ -789,3 +789,102 @@ test('store save degrades gracefully on quota: strips old previewHtml then trims
   }
 });
 
+
+test('listAtomsApps paginates public gallery and maps disabled errors', async () => {
+  let captured;
+  await withMockFetch(async (url, init) => {
+    captured = { url, init };
+    return new Response(JSON.stringify({
+      ok: true,
+      apps: [
+        { id: 'app-1', prompt: 'build a game', app_type: 'react', created_at: '2026-12-28T10:00:00Z', model: 'opencode/hy4-flash', rounds: 3, tool_calls: 4, duration_ms: 1200, preview_bytes: 4096, verdict: 'pass' },
+      ],
+      total: 3,
+      limit: 2,
+      offset: 2,
+    }), { status: 200 });
+  }, async () => {
+    const out = await llm.listAtomsApps({ baseUrl: 'http://127.0.0.1:9/atoms/', limit: 2, offset: 2 });
+    assert.equal(out.apps.length, 1);
+    assert.equal(out.total, 3);
+    assert.equal(out.limit, 2);
+    assert.equal(out.offset, 2);
+    assert.equal(out.apps[0].preview_bytes, 4096);
+  });
+  assert.equal(captured.url, 'http://127.0.0.1:9/atoms/apps?limit=2&offset=2');
+  assert.equal(captured.init.method, 'GET');
+
+  await withMockFetch(async () => new Response(JSON.stringify({ ok: false, error: { code: 'disabled', message: 'off' } }), { status: 404 }), async () => {
+    await assert.rejects(() => llm.listAtomsApps({ baseUrl: 'http://x/atoms' }), (err) => {
+      assert.equal(err.name, 'AtomsServerError');
+      assert.equal(err.code, 'disabled');
+      return true;
+    });
+  });
+});
+
+test('getAtomsApp fetches detail and accepts flat or nested payloads', async () => {
+  const detail = {
+    id: 'app-1',
+    prompt: 'build a game',
+    lang: 'zh',
+    app_type: 'react',
+    files: goodFiles(),
+    preview_html: '<!doctype html><html><body>GALLERY_PREVIEW</body></html>',
+    validation: { verdict: 'pass', issues: [], duration_ms: 12 },
+    meta: { model: 'opencode/hy4-flash', rounds: 3, tool_calls: 4, duration_ms: 1200 },
+    created_at: '2026-12-28T10:00:00Z',
+  };
+  let capturedUrl = '';
+  await withMockFetch(async (url) => {
+    capturedUrl = url;
+    return new Response(JSON.stringify({ ok: true, ...detail }), { status: 200 });
+  }, async () => {
+    const out = await llm.getAtomsApp({ baseUrl: 'http://x/atoms', id: 'app-1' });
+    assert.equal(out.id, 'app-1');
+    assert.equal(out.preview_html.includes('GALLERY_PREVIEW'), true);
+  });
+  assert.equal(capturedUrl, 'http://x/atoms/apps/app-1');
+
+  await withMockFetch(async () => new Response(JSON.stringify({ ok: false, error: { code: 'not_found', message: 'missing' } }), { status: 404 }), async () => {
+    await assert.rejects(() => llm.getAtomsApp({ baseUrl: 'http://x/atoms', id: 'nope' }), (err) => {
+      assert.equal(err.code, 'not_found');
+      return true;
+    });
+  });
+  await assert.rejects(() => llm.getAtomsApp({ baseUrl: 'http://x/atoms', id: '' }), (err) => {
+    assert.equal(err.code, 'invalid_request');
+    return true;
+  });
+});
+
+test('publicAppToImport reuses share normalization, validates files and flags degraded preview', () => {
+  const detail = {
+    id: 'app-1',
+    prompt: '做一个 2048 游戏',
+    lang: 'zh',
+    files: goodFiles(),
+    preview_html: '<!doctype html><html><body>PREVIEW</body></html>',
+    validation: { verdict: 'pass', issues: [], duration_ms: 5 },
+    meta: { model: 'opencode/hy4-flash', rounds: 2, tool_calls: 3, duration_ms: 1000 },
+  };
+  const imported = store.publicAppToImport(detail);
+  assert.ok(imported);
+  assert.equal(imported.title, '做一个 2048 游戏');
+  assert.equal(imported.spec.lang, 'zh');
+  assert.equal(imported.spec.provider, 'atoms-gallery');
+  assert.equal(imported.previewHtml, detail.preview_html);
+  assert.equal(imported.preview_degraded, false);
+  assert.equal(imported.files.length, 3);
+  assert.equal(imported.meta.model, 'opencode/hy4-flash');
+
+  const degraded = store.publicAppToImport({ ...detail, preview_html: '' });
+  assert.ok(degraded);
+  assert.equal(degraded.previewHtml, '');
+  assert.equal(degraded.preview_degraded, true);
+  assert.ok(catalog.previewHtmlFor({ files: degraded.files, previewHtml: degraded.previewHtml }).includes('<style>'));
+
+  assert.equal(store.publicAppToImport({ ...detail, files: [{ path: 'other.txt', content: 'x' }] }), null);
+  assert.equal(store.publicAppToImport(null), null);
+  assert.throws(() => store.decodeShareObject({ v: 1, files: [] }), /Invalid share payload/);
+});

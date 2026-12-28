@@ -250,9 +250,7 @@ export async function encodeShare(project, version) {
   return encoded;
 }
 
-export async function decodeShare(payload) {
-  const json = await decompressText(payload);
-  const data = JSON.parse(json);
+export function decodeShareObject(data) {
   if (!data || data.v !== 1 || !Array.isArray(data.files) || !data.files.some((f) => f.path === 'index.html')) {
     throw new Error('Invalid share payload');
   }
@@ -260,6 +258,11 @@ export async function decodeShare(payload) {
   if (data.validation && typeof data.validation !== 'object') data.validation = null;
   data.preview_degraded = data.preview_degraded === true;
   return data;
+}
+
+export async function decodeShare(payload) {
+  const json = await decompressText(payload);
+  return decodeShareObject(JSON.parse(json));
 }
 
 export function validateImportedProject(obj) {
@@ -275,4 +278,36 @@ export function validateImportedProject(obj) {
     validation: obj.validation && typeof obj.validation === 'object' ? obj.validation : null,
     preview_degraded: obj.preview_degraded === true,
   };
+}
+
+// publicAppToImport 把作品广场详情转成可导入项目载荷（复用 decodeShareObject 规范化 +
+// validateImportedProject 校验；previewHtml 缺失时降级并用 files 重建预览）。
+export function publicAppToImport(detail) {
+  if (!detail || typeof detail !== 'object') return null;
+  const prompt = typeof detail.prompt === 'string' ? detail.prompt.trim() : '';
+  const lang = detail.lang === 'zh' || detail.lang === 'en'
+    ? detail.lang
+    : (/[\u4e00-\u9fff]/.test(prompt) ? 'zh' : 'en');
+  const title = (prompt || (lang === 'zh' ? '广场作品' : 'Gallery app')).slice(0, 60);
+  const previewHtml = typeof detail.preview_html === 'string' ? detail.preview_html : '';
+  const raw = {
+    v: 1,
+    title,
+    summary: lang === 'zh' ? '已从作品广场复刻该应用。' : 'Remixed from the public gallery.',
+    spec: { title, lang, provider: 'atoms-gallery' },
+    files: Array.isArray(detail.files) ? detail.files : [],
+    previewHtml,
+    validation: detail.validation && typeof detail.validation === 'object' ? detail.validation : null,
+    preview_degraded: !previewHtml.trim(),
+  };
+  let imported = null;
+  try {
+    const data = decodeShareObject(raw);
+    imported = validateImportedProject(data);
+  } catch (e) {
+    return null;
+  }
+  if (!imported || !imported.files.some((f) => f.path === 'index.html')) return null;
+  if (detail.meta && typeof detail.meta === 'object') imported.meta = detail.meta;
+  return imported;
 }

@@ -74,6 +74,7 @@ const ATOMS_ERROR_MESSAGES = {
   network: '无法连接生成服务，请检查网络或服务端地址。',
   invalid_response: '服务端返回了无效响应，请稍后重试。',
   invalid_result: '服务端返回的产物无效，请重试。',
+  app_not_found: '该作品不存在或已被移除。',
 };
 
 export function atomsErrorMessage(code, detail) {
@@ -286,6 +287,39 @@ export async function runAtomsTask({
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', forwardAbort);
   }
+}
+
+export async function listAtomsApps({ baseUrl, limit = 20, offset = 0, signal } = {}) {
+  const base = normalizeAtomsBase(baseUrl);
+  const qs = new URLSearchParams();
+  if (limit) qs.set('limit', String(limit));
+  if (offset) qs.set('offset', String(offset));
+  const q = qs.toString();
+  const payload = await atomsFetchJson(base + '/apps' + (q ? '?' + q : ''), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  }, signal);
+  const apps = Array.isArray(payload.apps) ? payload.apps : [];
+  return {
+    apps,
+    total: Number(payload.total) || apps.length,
+    limit: Number(payload.limit) || Number(limit) || 20,
+    offset: Number(payload.offset) || Number(offset) || 0,
+  };
+}
+
+export async function getAtomsApp({ baseUrl, id, signal } = {}) {
+  if (!id) throw makeAtomsError('invalid_request', 400, 'missing app id');
+  const base = normalizeAtomsBase(baseUrl);
+  const payload = await atomsFetchJson(base + '/apps/' + encodeURIComponent(String(id)), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  }, signal);
+  const app = payload && payload.app && typeof payload.app === 'object' ? payload.app : payload;
+  if (!app || typeof app !== 'object' || !app.id) {
+    throw makeAtomsError('invalid_response', 200, 'invalid app detail');
+  }
+  return app;
 }
 
 export function llmConfigured(settings) {
