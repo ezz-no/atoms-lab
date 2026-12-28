@@ -2,6 +2,7 @@ import * as catalog from './catalog.js';
 import * as store from './store.js';
 import * as llm from './llm.js';
 import * as agent from './agent.js';
+import * as messages from './messages.js';
 import {
   uid, escapeHtml, sleep, formatRelative, formatDate, copyText, download, slugify,
 } from './util.js';
@@ -807,8 +808,6 @@ async function runGeneration(project, prompt, opts) {
       state.previewKey = null;
       if (window.innerWidth <= 900) state.mobileView = 'preview';
       renderAll();
-      const msgs = $('#messages');
-      if (msgs) msgs.scrollTop = msgs.scrollHeight;
     } else {
       renderSidebar();
       renderProvider();
@@ -866,17 +865,67 @@ function mdLite(text) {
   return html || '<p></p>';
 }
 
-function stepsHtml(steps) {
-  return (steps || []).map((s) => {
-    const icon = s.status === 'done' ? '✓' : s.status === 'error' ? '!' : s.status === 'running' ? '◌' : '·';
-    return `<div class="trace-step ${s.status || 'pending'}">
-      <span class="step-icon">${icon}</span>
+function stepHtml(s) {
+  const p = messages.stepPatch(s);
+  return `<div class="${p.className}">
+      <span class="step-icon">${p.icon}</span>
       <div class="step-body">
-        <div class="step-label">${escapeHtml(s.label)}</div>
-        ${s.detail ? `<div class="step-detail">${escapeHtml(s.detail)}</div>` : ''}
+        <div class="step-label">${escapeHtml(p.label)}</div>
+        ${p.detail ? `<div class="step-detail">${escapeHtml(p.detail)}</div>` : ''}
       </div>
     </div>`;
-  }).join('');
+}
+
+function stepsHtml(steps) {
+  return (steps || []).map(stepHtml).join('');
+}
+
+function setText(el, text) {
+  if (!el || el.textContent === text) return;
+  if (el.firstChild && el.firstChild.nodeType === 3 && el.childNodes.length === 1) {
+    el.firstChild.nodeValue = text;
+  } else {
+    el.textContent = text;
+  }
+}
+
+function applyStepPatch(el, step) {
+  if (!el) return;
+  const p = messages.stepPatch(step);
+  el.className = p.className;
+  setText(el.querySelector('.step-icon'), p.icon);
+  setText(el.querySelector('.step-label'), p.label);
+  let detail = el.querySelector('.step-detail');
+  if (p.detail) {
+    if (!detail) {
+      detail = document.createElement('div');
+      detail.className = 'step-detail';
+      const body = el.querySelector('.step-body');
+      if (body) body.appendChild(detail);
+    }
+    setText(detail, p.detail);
+  } else if (detail) {
+    detail.remove();
+  }
+}
+
+function patchRunBlock(node, run, prevStepSigs) {
+  const list = node.querySelector('.trace-steps');
+  if (!list) return prevStepSigs;
+  const steps = run.steps || [];
+  const nextSigs = steps.map(messages.stepSignature);
+  for (const op of messages.diffList(prevStepSigs, nextSigs)) {
+    if (op.type === 'replace') {
+      applyStepPatch(list.children[op.index], steps[op.index]);
+    } else if (op.type === 'append') {
+      const box = document.createElement('div');
+      box.innerHTML = stepsHtml(steps.slice(op.from));
+      while (box.firstElementChild) list.appendChild(box.firstElementChild);
+    } else if (op.type === 'truncate') {
+      while (list.children.length > op.from) list.lastElementChild.remove();
+    }
+  }
+  return nextSigs;
 }
 
 function renderAgentMessage(m) {
@@ -918,19 +967,81 @@ function renderRunBlock(run) {
   </div>`;
 }
 
+const messageRenderState = new WeakMap();
+
 function renderMessages(project) {
   const wrap = $('#messages');
   if (!wrap) return;
   const nearBottom = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 140;
-  let html = '';
-  for (const m of project.messages) {
-    if (m.role === 'user') html += `<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`;
-    else html += renderAgentMessage(m);
-  }
+  const prevHeight = wrap.scrollHeight;
   const run = state.runs.get(project.id);
-  if (run) html += renderRunBlock(run);
-  wrap.innerHTML = html;
-  if (nearBottom || run) wrap.scrollTop = wrap.scrollHeight;
+  const items = [];
+  for (const m of project.messages) {
+    if (m.role === 'user') {
+      items.push({
+        kind: 'msg',
+        sig: messages.messageSignature(m, state.uiLang),
+        html: `<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`,
+      });
+    } else {
+      items.push({ kind: 'msg', sig: messages.messageSignature(m, state.uiLang), html: renderAgentMessage(m) });
+    }
+  }
+  if (run) {
+    items.push({
+      kind: 'run',
+      sig: messages.runHeaderSignature(run, state.uiLang),
+      stepSigs: (run.steps || []).map(messages.stepSignature),
+      html: renderRunBlock(run),
+    });
+  }
+  let st = messageRenderState.get(wrap);
+  if (!st || st.projectId !== project.id || st.kinds.length !== wrap.children.length) {
+    wrap.innerHTML = items.map((x) => x.html).join('');
+    st = {
+      projectId: project.id,
+      kinds: items.map((x) => x.kind),
+      sigs: items.map((x) => x.sig),
+      stepSigs: items.map((x) => x.stepSigs || null),
+    };
+    messageRenderState.set(wrap, st);
+    if (nearBottom || run) wrap.scrollTop = wrap.scrollHeight;
+    return;
+  }
+  const ops = messages.diffList(st.sigs, items.map((x) => x.sig));
+  const replaced = new Set(ops.filter((o) => o.type === 'replace').map((o) => o.index));
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i].kind === 'run' && st.kinds[i] === 'run' && !replaced.has(i)) {
+      st.stepSigs[i] = patchRunBlock(wrap.children[i], run, st.stepSigs[i] || []);
+    }
+  }
+  for (const op of ops) {
+    if (op.type === 'replace') {
+      const node = wrap.children[op.index];
+      const item = items[op.index];
+      if (node) node.outerHTML = item.html;
+      st.kinds[op.index] = item.kind;
+      st.sigs[op.index] = item.sig;
+      st.stepSigs[op.index] = item.stepSigs || null;
+    } else if (op.type === 'append') {
+      const box = document.createElement('div');
+      box.innerHTML = items.slice(op.from).map((x) => x.html).join('');
+      const frag = document.createDocumentFragment();
+      while (box.firstElementChild) frag.appendChild(box.firstElementChild);
+      wrap.appendChild(frag);
+      for (let i = op.from; i < items.length; i += 1) {
+        st.kinds[i] = items[i].kind;
+        st.sigs[i] = items[i].sig;
+        st.stepSigs[i] = items[i].stepSigs || null;
+      }
+    } else if (op.type === 'truncate') {
+      while (wrap.children.length > op.from) wrap.lastElementChild.remove();
+      st.kinds.length = op.from;
+      st.sigs.length = op.from;
+      st.stepSigs.length = op.from;
+    }
+  }
+  if (nearBottom && wrap.scrollHeight > prevHeight) wrap.scrollTop = wrap.scrollHeight;
 }
 
 function renderChips(project, version) {

@@ -4,6 +4,7 @@ import * as catalog from '../js/catalog.js';
 import * as llm from '../js/llm.js';
 import * as agent from '../js/agent.js';
 import * as store from '../js/store.js';
+import * as messages from '../js/messages.js';
 
 test('template catalog has 8 bilingual starting prompts', () => {
   assert.equal(catalog.TEMPLATES.length, 8);
@@ -887,4 +888,54 @@ test('publicAppToImport reuses share normalization, validates files and flags de
   assert.equal(store.publicAppToImport({ ...detail, files: [{ path: 'other.txt', content: 'x' }] }), null);
   assert.equal(store.publicAppToImport(null), null);
   assert.throws(() => store.decodeShareObject({ v: 1, files: [] }), /Invalid share payload/);
+});
+
+test('message signatures stay stable across polling and change only on content or locale', () => {
+  const user = { role: 'user', content: 'build a counter' };
+  const agent = {
+    role: 'agent',
+    content: 'Done',
+    meta: { idx: 1, model: 'atoms-server', steps: [{ label: 'Prepare', detail: 'server', status: 'done' }] },
+  };
+  const u1 = messages.messageSignature(user, 'zh');
+  const a1 = messages.messageSignature(agent, 'zh');
+  const row = messages.runHeaderSignature({ projectId: 'p1', steps: [] }, 'zh');
+  assert.equal(messages.messageSignature(user, 'zh'), u1);
+  assert.equal(messages.messageSignature(agent, 'zh'), a1);
+  assert.equal(messages.runHeaderSignature({ projectId: 'p1', steps: [{ status: 'running' }] }, 'zh'), row);
+  assert.notEqual(messages.messageSignature(user, 'en'), u1);
+  assert.notEqual(messages.messageSignature(agent, 'en'), a1);
+  assert.notEqual(messages.runHeaderSignature({ projectId: 'p1', steps: [] }, 'en'), row);
+  assert.notEqual(messages.messageSignature({ ...agent, content: 'Updated' }, 'zh'), a1);
+});
+
+test('diffList patches only changed indices and appends/truncates without rebuilding siblings', () => {
+  assert.deepEqual(messages.diffList(['a', 'b'], ['a', 'b']), []);
+  assert.deepEqual(messages.diffList(['a', 'b'], ['a', 'B']), [{ type: 'replace', index: 1 }]);
+  assert.deepEqual(messages.diffList(['a'], ['a', 'b', 'c']), [{ type: 'append', from: 1, to: 3 }]);
+  assert.deepEqual(messages.diffList(['a', 'b', 'c'], ['a']), [{ type: 'truncate', from: 1 }]);
+  const prev = ['u', 'r'];
+  const next = ['u', 'r', 'a'];
+  assert.deepEqual(messages.diffList(prev, next), [{ type: 'append', from: 2, to: 3 }]);
+  assert.deepEqual(prev, ['u', 'r']);
+});
+
+test('step signatures and patches isolate elapsed-time updates to one running step', () => {
+  const running = { label: 'Call model · round 1', detail: 'atoms-server · waiting 1s', status: 'running' };
+  const ticked = { ...running, detail: 'atoms-server · waiting 2s' };
+  const done = { ...running, detail: 'atoms-server · 2 tool call(s)', status: 'done' };
+  assert.notEqual(messages.stepSignature(running), messages.stepSignature(ticked));
+  assert.deepEqual(messages.diffList(['s0', messages.stepSignature(running), 's2'], ['s0', messages.stepSignature(ticked), 's2']), [
+    { type: 'replace', index: 1 },
+  ]);
+  const p1 = messages.stepPatch(running);
+  const p2 = messages.stepPatch(ticked);
+  assert.equal(p1.className, p2.className);
+  assert.equal(p1.icon, p2.icon);
+  assert.equal(p1.label, p2.label);
+  assert.equal(p1.detail, 'atoms-server · waiting 1s');
+  assert.equal(p2.detail, 'atoms-server · waiting 2s');
+  assert.equal(messages.stepPatch(done).icon, '✓');
+  assert.equal(messages.stepPatch({ status: 'error' }).icon, '!');
+  assert.equal(messages.stepPatch(null).className, 'trace-step pending');
 });

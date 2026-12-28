@@ -743,6 +743,133 @@ async function main() {
     check(restoredServer.verCount === '1' && restoredServer.preview === 'ATOMS_SERVER_MOCK_PREVIEW', 'server version + previewHtml restored after reload', restoredServer);
     check(restoredServer.projects === projectsBeforeServer + 1 && /Server/i.test(restoredServer.provider), 'server settings + projects persist', restoredServer);
 
+    console.log('10c2) Regression: server polling does not rebuild conversation DOM or jump scrollTop');
+    await evalJs(`(() => {
+      const db = JSON.parse(localStorage.getItem('atomslab.db.v1') || '{"version":1,"projects":[]}');
+      const now = Date.now();
+      const msgs = [];
+      for (let i = 0; i < 9; i += 1) {
+        msgs.push({ id: 'jit-u-' + i, role: 'user', content: 'Jitter regression message ' + i + ': describe a small change to the app', createdAt: now - (20 - i) * 1000, meta: null });
+        msgs.push({ id: 'jit-a-' + i, role: 'agent', content: 'Jitter regression reply ' + i + ' — completed message that must keep its DOM identity.', createdAt: now - (19 - i) * 1000, meta: { idx: i + 1, model: 'atoms-mock-1', steps: [{ label: 'Prepare request', detail: 'server', status: 'done' }] } });
+      }
+      db.projects.push({ id: 'jitter-proj', title: 'Jitter regression app', idea: 'jitter', lang: 'en', createdAt: now, updatedAt: now, activeVersionId: null, versions: [], messages: msgs, history: [] });
+      localStorage.setItem('atomslab.db.v1', JSON.stringify(db));
+      return true;
+    })()`);
+    await cdp.send('Page.navigate', { url: BASE + '?jitter=1#p=jitter-proj' }, sid);
+    await waitUntil(() => {
+      const wrap = document.querySelector('#messages');
+      return wrap && wrap.querySelectorAll('.msg').length >= 18 && wrap.scrollHeight > wrap.clientHeight + 50;
+    }, 'jitter seeded overflowing conversation', 20000);
+    await evalJs(`(() => {
+      const input = document.querySelector('#composer-input');
+      input.value = 'add a footer line';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#send-btn').click();
+      return true;
+    })()`);
+    await waitUntil(() => !!document.querySelector('#messages [data-cancel-run]'), 'jitter server run started', 15000);
+    await evalJs(`(() => {
+      const wrap = document.querySelector('#messages');
+      const w = {
+        msgAdded: 0, msgRemoved: 0, fullRewrites: 0, completedNodeRebuilt: 0, runBlockReplaced: 0,
+        stepAdded: 0, stepRemoved: 0, textClears: 0, completedTextMutations: 0,
+        runningTextUpdates: 0, scrollTops: [], seq: 0,
+      };
+      window.__jitterWatch = w;
+      const completed = new WeakSet();
+      Array.from(wrap.children).forEach((n) => {
+        if (n.classList && n.classList.contains('msg')) {
+          n.__watchId = ++w.seq;
+          if (!n.querySelector('[data-cancel-run]')) { n.__completed = 1; completed.add(n); }
+        }
+      });
+      w.observer = new MutationObserver((records) => {
+        for (const r of records) {
+          const isMsg = (n) => n && n.nodeType === 1 && n.classList && n.classList.contains('msg');
+          const isStep = (n) => n && n.nodeType === 1 && n.classList && n.classList.contains('trace-step');
+          if (r.type === 'childList') {
+            const rem = Array.from(r.removedNodes);
+            const add = Array.from(r.addedNodes);
+            if (r.target === wrap) {
+              const rm = rem.filter(isMsg), am = add.filter(isMsg);
+              w.msgRemoved += rm.length;
+              w.msgAdded += am.length;
+              if (rm.length >= 2) w.fullRewrites += 1;
+              w.completedNodeRebuilt += rm.filter((n) => completed.has(n) || n.__completed).length;
+              w.runBlockReplaced += rm.filter((n) => !completed.has(n) && !n.__completed).length;
+              am.forEach((n) => {
+                n.__watchId = ++w.seq;
+                if (!n.querySelector('[data-cancel-run]')) { n.__completed = 1; completed.add(n); }
+              });
+            } else {
+              w.stepRemoved += rem.filter(isStep).length;
+              w.stepAdded += add.filter(isStep).length;
+            }
+          } else if (r.type === 'characterData') {
+            const v = r.target.nodeValue || '';
+            if (!v) w.textClears += 1;
+            let p = r.target.parentElement;
+            while (p && p !== wrap) {
+              if (p.classList && p.classList.contains('trace-step')) { w.runningTextUpdates += 1; break; }
+              if (p.__watchId || completed.has(p)) { w.completedTextMutations += 1; break; }
+              p = p.parentElement;
+            }
+          }
+        }
+      });
+      w.observer.observe(wrap, { childList: true, subtree: true, characterData: true });
+      wrap.scrollTop = 0;
+      w.scrollTops.push(wrap.scrollTop);
+      w.sampler = setInterval(() => { w.scrollTops.push(wrap.scrollTop); }, 80);
+      return true;
+    })()`);
+    await sleep(5800);
+    const duringPoll = await evalJs(`(() => {
+      const w = window.__jitterWatch;
+      return {
+        msgAdded: w.msgAdded, msgRemoved: w.msgRemoved, fullRewrites: w.fullRewrites,
+        completedNodeRebuilt: w.completedNodeRebuilt, runBlockReplaced: w.runBlockReplaced,
+        stepAdded: w.stepAdded, stepRemoved: w.stepRemoved,
+        textClears: w.textClears, completedTextMutations: w.completedTextMutations,
+        runningTextUpdates: w.runningTextUpdates, scrollSamples: w.scrollTops.length,
+        scrollMin: Math.min.apply(null, w.scrollTops), scrollMax: Math.max.apply(null, w.scrollTops),
+      };
+    })()`);
+    check(duringPoll.runningTextUpdates >= 2 && duringPoll.stepAdded >= 1, '1s timer and 2.5s server polls active during observation', duringPoll);
+    check(duringPoll.msgAdded === 0 && duringPoll.msgRemoved === 0 && duringPoll.fullRewrites === 0 && duringPoll.completedNodeRebuilt === 0, 'polling keeps completed message nodes identical (no innerHTML rewrite)', duringPoll);
+    check(duringPoll.stepRemoved === 0 && duringPoll.textClears === 0 && duringPoll.completedTextMutations === 0, 'polling does not recreate steps, clear text or rewrite completed text', duringPoll);
+    check(duringPoll.scrollMax - duringPoll.scrollMin <= 2, 'scrollTop does not jump during polling after user scrolls up', duringPoll);
+    await waitUntil(() => !document.querySelector('#messages [data-cancel-run]'), 'jitter server generation finished', 20000);
+    await sleep(250);
+    const afterRun = await evalJs(`(() => {
+      const w = window.__jitterWatch;
+      w.observer.disconnect();
+      clearInterval(w.sampler);
+      const agents = Array.from(document.querySelectorAll('#messages .msg.agent'));
+      return {
+        msgAdded: w.msgAdded, msgRemoved: w.msgRemoved, fullRewrites: w.fullRewrites,
+        completedNodeRebuilt: w.completedNodeRebuilt, runBlockReplaced: w.runBlockReplaced,
+        stepRemoved: w.stepRemoved,
+        textClears: w.textClears, completedTextMutations: w.completedTextMutations,
+        scrollSamples: w.scrollTops.length,
+        scrollMin: Math.min.apply(null, w.scrollTops), scrollMax: Math.max.apply(null, w.scrollTops),
+        verCount: document.querySelector('#ver-count') && document.querySelector('#ver-count').textContent,
+        agentText: agents.length ? agents[agents.length - 1].querySelector('.agent-text').textContent : '',
+      };
+    })()`);
+    check(afterRun.verCount === '1' && afterRun.agentText.includes('Built by mock atoms server'), 'jitter run completes with agent summary', { verCount: afterRun.verCount, agentText: afterRun.agentText.slice(0, 80) });
+    check(afterRun.msgAdded === 1 && afterRun.runBlockReplaced === 1 && afterRun.fullRewrites === 0 && afterRun.completedNodeRebuilt === 0, 'only run block swapped for final agent message; no completed node rebuild', afterRun);
+    check(afterRun.stepRemoved === 0 && afterRun.textClears === 0 && afterRun.completedTextMutations === 0, 'no step recreation or text clearing across whole run', afterRun);
+    check(afterRun.scrollMax - afterRun.scrollMin <= 2, 'scrollTop stays where user left it across whole run', { min: afterRun.scrollMin, max: afterRun.scrollMax });
+    const langBefore = await evalJs(`document.querySelector('#messages .trace summary').textContent`);
+    await evalJs(`document.querySelector('#lang-btn').click(); true`);
+    await sleep(150);
+    const langAfter = await evalJs(`document.querySelector('#messages .trace summary').textContent`);
+    await evalJs(`document.querySelector('#lang-btn').click(); true`);
+    await sleep(120);
+    check(langBefore !== langAfter && /智能体执行过程|Agent trace/.test(langAfter), 'locale toggle still redraws message traces', { langBefore, langAfter });
+
     console.log('10d) Server export & share paths');
     await evalJs(`(() => {
       window.__exportedHtml = null;
