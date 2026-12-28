@@ -62,7 +62,28 @@ export function combineFiles(files) {
   return html;
 }
 
-export function validateFiles(files) {
+export function previewHtmlFor(versionOrFiles) {
+  if (versionOrFiles && !Array.isArray(versionOrFiles) && typeof versionOrFiles.previewHtml === 'string' && versionOrFiles.previewHtml.trim()) {
+    return versionOrFiles.previewHtml;
+  }
+  const files = Array.isArray(versionOrFiles)
+    ? versionOrFiles
+    : (versionOrFiles && Array.isArray(versionOrFiles.files) ? versionOrFiles.files : []);
+  return combineFiles(files);
+}
+
+export function validateFiles(filesOrVersion, opts) {
+  const options = opts || {};
+  let files = filesOrVersion;
+  let previewHtml = options.previewHtml;
+  let serverValidation = options.serverValidation || options.validation;
+  if (filesOrVersion && !Array.isArray(filesOrVersion) && Array.isArray(filesOrVersion.files)) {
+    files = filesOrVersion.files;
+    if (previewHtml === undefined) previewHtml = filesOrVersion.previewHtml;
+    if (!serverValidation) serverValidation = filesOrVersion.validation;
+  }
+  const serverBuilt = (typeof previewHtml === 'string' && previewHtml.trim().length > 0)
+    || !!(serverValidation && typeof serverValidation === 'object');
   const byPath = {};
   for (const f of files || []) byPath[f.path] = f.content || '';
   const html = byPath['index.html'] || '';
@@ -81,7 +102,7 @@ export function validateFiles(files) {
   });
   let jsOk = true;
   let jsError = '';
-  if (js) {
+  if (js && !serverBuilt) {
     try {
       // eslint-disable-next-line no-new-func
       new Function(js);
@@ -89,6 +110,8 @@ export function validateFiles(files) {
       jsOk = false;
       jsError = String((err && err.message) || err);
     }
+  } else if (js && serverBuilt) {
+    jsError = 'skipped: server-built preview';
   }
   checks.push({
     id: 'js',

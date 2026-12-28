@@ -52,74 +52,230 @@ export const PROVIDERS = {
   },
 };
 
-const SYSTEM_PROMPT = `You are Atoms Lab, an expert product engineer and UI designer.
-You build complete, polished, genuinely working web apps as plain static files (no build step, no frameworks, no external CDNs, no network requests).
+export const REQUEST_TIMEOUT_MS = 180000;
 
-Rules:
-- Return ONLY a single valid JSON object, with no markdown fences and no commentary.
-- JSON shape: {"name": string, "summary": string, "plan": string[], "files": [{"path": "index.html"|"styles.css"|"app.js", "content": string}]}
-- Always include index.html; it must link styles.css and app.js using relative paths (<link rel="stylesheet" href="styles.css"> and <script src="app.js"></script>). You may also inline everything in index.html, but then omit the extra files.
-- Use vanilla HTML, CSS and JavaScript only. No external fonts, images, scripts or APIs. No ES module imports.
-- Implement the user's exact request in full. Do not return placeholders, stubs or canned demos.
-- Make it genuinely interactive with real state and data persistence using localStorage (wrap storage calls in try/catch).
-- Responsive design for desktop and mobile, with light and dark theme support via a [data-theme="dark"] selector and a visible theme toggle button.
-- High visual craft: clear typography scale, generous spacing, strong hierarchy, thoughtful details, accessible contrast and focus states.
-- All user-facing copy must be in the language of the user's request (Chinese for Chinese prompts, English otherwise).
-- If existing files are provided, apply the requested change and return the FULL updated contents of every file (do not return diffs).
-- Keep the JSON strings properly escaped. Never put unescaped double quotes or raw newlines inside JSON string values.`;
+export const ATOMS_SERVER_BASE = 'https://api.roroll.fun/api/atoms';
+export const ATOMS_OVERALL_TIMEOUT_MS = 300000;
+export const ATOMS_POLL_INTERVAL_MS = 1200;
 
-const TARGET_LANG = { zh: 'Chinese (Simplified)', en: 'English' };
+const ATOMS_ERROR_MESSAGES = {
+  invalid_request: '请求参数无效，请检查输入后重试。',
+  prompt_too_long: '描述内容过长（最多 2000 字符），请精简后重试。',
+  payload_too_large: '提交内容过大（文件或历史记录超出限制），请精简后重试。',
+  rate_limited: '请求过于频繁，请稍等片刻再重试。',
+  busy: '生成服务正忙，请稍后重试。',
+  daily_limit: '今日生成次数已达上限，请明天再试，或改用自带模型 Key。',
+  not_found: '任务不存在或已过期，请重新生成。',
+  disabled: '服务端生成功能当前已关闭，请在设置中改用自带模型 Key。',
+  expired: '任务已过期，请重新生成。',
+  internal: '服务端内部错误，请稍后重试。',
+  timeout: '生成超时，请稍后重试。',
+  network: '无法连接生成服务，请检查网络或服务端地址。',
+  invalid_response: '服务端返回了无效响应，请稍后重试。',
+  invalid_result: '服务端返回的产物无效，请重试。',
+};
 
-function extractJson(text) {
-  const t = String(text || '').trim();
-  try { return JSON.parse(t); } catch (e) {}
-  const fenced = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced) {
-    try { return JSON.parse(fenced[1].trim()); } catch (e) {}
-  }
-  const first = t.indexOf('{');
-  const last = t.lastIndexOf('}');
-  if (first !== -1 && last > first) {
-    try { return JSON.parse(t.slice(first, last + 1)); } catch (e) {}
-  }
-  throw new Error('Model reply was not valid JSON');
+export function atomsErrorMessage(code, detail) {
+  const key = String(code || '');
+  const base = ATOMS_ERROR_MESSAGES[key];
+  if (base) return base;
+  if (detail) return '生成服务请求失败：' + String(detail);
+  return '生成服务请求失败。';
 }
 
-function sanitizeFiles(rawFiles) {
-  const allowed = ['index.html', 'styles.css', 'app.js'];
-  const out = [];
-  if (!Array.isArray(rawFiles)) return out;
-  for (const f of rawFiles) {
-    if (!f || typeof f.path !== 'string' || typeof f.content !== 'string') continue;
-    const path = f.path.replace(/^\.?\//, '').trim();
-    if (allowed.indexOf(path) === -1) continue;
-    out.push({ path, content: f.content });
+export function makeAtomsError(code, status, detail) {
+  const err = new Error(atomsErrorMessage(code, detail));
+  err.name = 'AtomsServerError';
+  err.code = code || 'internal';
+  err.status = status || 0;
+  err.detail = detail ? String(detail) : '';
+  return err;
+}
+
+export function normalizeAtomsBase(baseUrl) {
+  const base = String(baseUrl || ATOMS_SERVER_BASE).trim();
+  return (base || ATOMS_SERVER_BASE).replace(/\/+$/, '');
+}
+
+function atomsCodeFromStatus(status) {
+  if (status === 400) return 'invalid_request';
+  if (status === 404) return 'not_found';
+  if (status === 413) return 'payload_too_large';
+  if (status === 429) return 'rate_limited';
+  return 'internal';
+}
+
+function makeAbortError() {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err, signal) {
+  return !!(signal && signal.aborted) || !!(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+}
+
+async function atomsFetchJson(url, options, signal) {
+  let text = '';
+  try {
+    const res = await fetch(url, Object.assign({}, options, { signal }));
+    text = await res.text();
+    let payload = null;
+    try { payload = text ? JSON.parse(text) : null; } catch (e) {}
+    if (!res.ok || (payload && payload.ok === false)) {
+      const errObj = payload && payload.error && typeof payload.error === 'object' ? payload.error : {};
+      const code = errObj.code || atomsCodeFromStatus(res.status);
+      const detail = errObj.message || (typeof (payload && payload.error) === 'string' ? payload.error : '') || text.slice(0, 200);
+      throw makeAtomsError(code, res.status, detail);
+    }
+    if (!payload || typeof payload !== 'object') {
+      throw makeAtomsError('invalid_response', res.status, 'invalid JSON response');
+    }
+    return payload;
+  } catch (err) {
+    if (err && err.name === 'AtomsServerError') throw err;
+    if (isAbortError(err, signal)) throw makeAbortError();
+    throw makeAtomsError('network', 0, (err && err.message) || String(err));
   }
-  return out;
+}
+
+export async function submitAtomsTask({ baseUrl, prompt, files, history, lang, signal } = {}) {
+  const base = normalizeAtomsBase(baseUrl);
+  const body = { prompt: String(prompt == null ? '' : prompt) };
+  if (lang === 'zh' || lang === 'en') body.lang = lang;
+  if (Array.isArray(files) && files.length) {
+    body.files = files
+      .filter((f) => f && typeof f.path === 'string' && typeof f.content === 'string')
+      .map((f) => ({ path: f.path, content: f.content }));
+  }
+  if (Array.isArray(history) && history.length) {
+    body.history = history
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+      .map((m) => ({ role: m.role, content: m.content }));
+  }
+  const payload = await atomsFetchJson(base + '/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, signal);
+  if (!payload.task_id || typeof payload.task_id !== 'string') {
+    throw makeAtomsError('invalid_response', 202, 'missing task_id');
+  }
+  return { taskId: payload.task_id, status: payload.status || 'queued' };
+}
+
+export async function pollAtomsTask({ baseUrl, taskId, signal } = {}) {
+  const base = normalizeAtomsBase(baseUrl);
+  if (!taskId) throw makeAtomsError('invalid_request', 400, 'missing task_id');
+  const payload = await atomsFetchJson(base + '/tasks/' + encodeURIComponent(String(taskId)), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  }, signal);
+  const status = typeof payload.status === 'string' ? payload.status : 'unknown';
+  let error = payload.error && typeof payload.error === 'object' ? payload.error : null;
+  if (status === 'expired' && !error) error = { code: 'expired', message: 'task expired' };
+  return {
+    taskId: payload.task_id || String(taskId),
+    status,
+    stage: typeof payload.stage === 'string' ? payload.stage : '',
+    progress: payload.progress && typeof payload.progress === 'object' ? payload.progress : {},
+    result: payload.result && typeof payload.result === 'object' ? payload.result : null,
+    error,
+  };
+}
+
+function abortableSleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (!ms || ms <= 0) { resolve(); return; }
+    if (signal && signal.aborted) { reject(makeAbortError()); return; }
+    let timer = null;
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(makeAbortError());
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+  });
+}
+
+export async function runAtomsTask({
+  baseUrl,
+  prompt,
+  files,
+  history,
+  lang,
+  signal,
+  onEvent,
+  overallTimeoutMs = ATOMS_OVERALL_TIMEOUT_MS,
+  pollIntervalMs = ATOMS_POLL_INTERVAL_MS,
+} = {}) {
+  const emit = (event) => { try { if (onEvent) onEvent(event); } catch (e) {} };
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { controller.abort(); } catch (e) {}
+  }, Math.max(1, overallTimeoutMs));
+  const forwardAbort = () => { try { controller.abort(); } catch (e) {} };
+  if (signal) {
+    if (signal.aborted) forwardAbort();
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+  }
+
+  try {
+    const submitted = await submitAtomsTask({
+      baseUrl, prompt, files, history, lang, signal: controller.signal,
+    });
+    emit({ type: 'submitted', taskId: submitted.taskId, status: submitted.status, stage: 'prepare' });
+    let taskId = submitted.taskId;
+    while (true) {
+      if (controller.signal.aborted) throw makeAbortError();
+      const task = await pollAtomsTask({ baseUrl, taskId, signal: controller.signal });
+      taskId = task.taskId || taskId;
+      emit({
+        type: 'progress',
+        taskId,
+        status: task.status,
+        stage: task.stage,
+        progress: task.progress,
+      });
+      if (task.status === 'succeeded') {
+        return {
+          taskId,
+          status: task.status,
+          stage: task.stage,
+          progress: task.progress,
+          result: task.result,
+        };
+      }
+      if (task.status === 'failed' || task.status === 'expired') {
+        const code = (task.error && task.error.code) || (task.status === 'expired' ? 'expired' : 'internal');
+        const detail = (task.error && task.error.message) || task.status;
+        throw makeAtomsError(code, 200, detail);
+      }
+      await abortableSleep(pollIntervalMs, controller.signal);
+    }
+  } catch (err) {
+    if (err && err.name === 'AtomsServerError') throw err;
+    if (timedOut) throw makeAtomsError('timeout', 0, 'overall timeout');
+    if (isAbortError(err, signal)) throw makeAbortError();
+    if (isAbortError(err, controller.signal)) {
+      if (timedOut) throw makeAtomsError('timeout', 0, 'overall timeout');
+      throw makeAbortError();
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', forwardAbort);
+  }
 }
 
 export function llmConfigured(settings) {
   const llm = settings && settings.llm;
   return !!(llm && llm.apiKey && llm.baseUrl && llm.model);
-}
-
-export function buildUserPrompt({ prompt, prevFiles, prevSummary, lang }) {
-  const lines = [];
-  lines.push('User request: ' + prompt);
-  lines.push('Requested UI language: ' + (TARGET_LANG[lang] || TARGET_LANG.en));
-  if (prevFiles && prevFiles.length) {
-    lines.push('');
-    lines.push('Current app files (apply the requested change and return the FULL updated files):');
-    for (const f of prevFiles) {
-      lines.push('--- FILE: ' + f.path + ' ---');
-      lines.push(f.content);
-    }
-    if (prevSummary) lines.push('Previous summary: ' + prevSummary);
-  } else {
-    lines.push('');
-    lines.push('Create a brand new app from scratch for this request.');
-  }
-  return lines.join('\n');
 }
 
 function opencodeSessionId() {
@@ -137,59 +293,75 @@ function opencodeSessionId() {
   }
 }
 
-export async function callLLM({ settings, prompt, prevFiles, prevSummary, lang, signal, onRequest }) {
-  const llm = settings.llm;
+export async function chatCompletion({ settings, messages, tools, signal, timeoutMs = REQUEST_TIMEOUT_MS }) {
+  const llm = settings && settings.llm;
+  if (!llm || !llm.baseUrl || !llm.model) throw new Error('Model endpoint is not configured');
   const base = String(llm.baseUrl || '').replace(/\/+$/, '');
   const url = base + '/chat/completions';
   const isOpencodeGo = /opencode\.ai|\/opencode(?:\/|$)|(?:zen|inference)\/go/.test(base);
   const headers = {
     'Content-Type': 'application/json',
-    'Authorization': 'Bearer ' + llm.apiKey,
+    'Authorization': 'Bearer ' + (llm.apiKey || ''),
   };
   if (isOpencodeGo) headers['x-opencode-session'] = opencodeSessionId();
   const body = {
     model: llm.model,
     temperature: 0.4,
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: buildUserPrompt({ prompt, prevFiles, prevSummary, lang }) },
-    ],
+    messages,
   };
-  if (onRequest) onRequest({ url, model: llm.model });
-  let res;
+  if (Array.isArray(tools) && tools.length) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { controller.abort(); } catch (e) {}
+  }, timeoutMs);
+  const forwardAbort = () => { try { controller.abort(); } catch (e) {} };
+  if (signal) {
+    if (signal.aborted) forwardAbort();
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+  }
+
+  let text = '';
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (err) {
-    if (err && err.name === 'AbortError') throw err;
-    throw new Error('Network error or CORS blocked while calling ' + url + '. Check the base URL and that your provider allows browser requests.');
-  }
-  const text = await res.text();
-  if (!res.ok) {
-    let msg = text.slice(0, 320);
+    let res;
     try {
-      const j = JSON.parse(text);
-      msg = (j.error && (j.error.message || j.error)) || msg;
-    } catch (e) {}
-    throw new Error('Model API error (' + res.status + '): ' + msg);
+      res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      text = await res.text();
+    } catch (err) {
+      if (timedOut) throw new Error('Model request timed out after ' + Math.round(timeoutMs / 1000) + 's');
+      if ((signal && signal.aborted) || (err && err.name === 'AbortError')) {
+        const abortErr = new Error('Aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      throw new Error('Network error or CORS blocked while calling ' + url + '. Check the base URL and that your provider allows browser requests.');
+    }
+    if (!res.ok) {
+      let msg = text.slice(0, 320);
+      try {
+        const j = JSON.parse(text);
+        msg = (j.error && (j.error.message || j.error)) || msg;
+      } catch (e) {}
+      throw new Error('Model API error (' + res.status + '): ' + msg);
+    }
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', forwardAbort);
   }
+
   let payload;
   try { payload = JSON.parse(text); } catch (e) { throw new Error('Model API returned invalid JSON'); }
-  const content = payload && payload.choices && payload.choices[0] && payload.choices[0].message && payload.choices[0].message.content;
-  if (!content) throw new Error('Model returned an empty response');
-  const data = extractJson(content);
-  const files = sanitizeFiles(data.files);
-  if (!files.some((f) => f.path === 'index.html')) {
-    throw new Error('Model response did not include an index.html file');
-  }
-  return {
-    name: typeof data.name === 'string' ? data.name : '',
-    summary: typeof data.summary === 'string' ? data.summary : '',
-    plan: Array.isArray(data.plan) ? data.plan.map(String).slice(0, 8) : [],
-    files,
-  };
+  const message = payload && payload.choices && payload.choices[0] && payload.choices[0].message;
+  if (!message || typeof message !== 'object') throw new Error('Model response did not include a message');
+  return message;
 }

@@ -1,8 +1,10 @@
 import { uid, compressText, decompressText } from './util.js';
-import { combineFiles } from './catalog.js';
+import { previewHtmlFor } from './catalog.js';
+import { ATOMS_SERVER_BASE } from './llm.js';
 
 const DB_KEY = 'atomslab.db.v1';
 const SETTINGS_KEY = 'atomslab.settings.v1';
+export const SHARE_PAYLOAD_MAX = 8000;
 
 export function loadDB() {
   try {
@@ -15,13 +17,73 @@ export function loadDB() {
   return { version: 1, projects: [] };
 }
 
-export function saveDB(db) {
+function tryWriteDB(db) {
   try {
     localStorage.setItem(DB_KEY, JSON.stringify(db));
     return true;
   } catch (e) {
     return false;
   }
+}
+
+function activeVersionOfProject(project) {
+  if (!project || !Array.isArray(project.versions) || !project.versions.length) return null;
+  return project.versions.find((v) => v.id === project.activeVersionId) || project.versions[project.versions.length - 1] || null;
+}
+
+function versionOrder(project, version) {
+  return Number(version.createdAt) || Number(version.idx) || 0;
+}
+
+function collectVersions(db, predicate) {
+  const list = [];
+  for (const project of (db && Array.isArray(db.projects) ? db.projects : [])) {
+    if (!project || !Array.isArray(project.versions)) continue;
+    const active = activeVersionOfProject(project);
+    for (const version of project.versions) {
+      if (!version || (active && version.id === active.id)) continue;
+      if (predicate && !predicate(version)) continue;
+      list.push({ project, version });
+    }
+  }
+  list.sort((a, b) => versionOrder(a.project, a.version) - versionOrder(b.project, b.version));
+  return list;
+}
+
+export function saveDBWithReport(db) {
+  if (tryWriteDB(db)) return { ok: true, degraded: false, strippedPreview: 0, trimmedVersions: 0 };
+  let strippedPreview = 0;
+  let trimmedVersions = 0;
+  while (true) {
+    const list = collectVersions(db, (v) => typeof v.previewHtml === 'string' && v.previewHtml.length > 0);
+    if (!list.length) break;
+    list[0].version.previewHtml = '';
+    strippedPreview += 1;
+    if (tryWriteDB(db)) return { ok: true, degraded: true, strippedPreview, trimmedVersions };
+  }
+  while (true) {
+    const list = collectVersions(db);
+    if (!list.length) break;
+    const victim = list[0];
+    victim.project.versions = victim.project.versions.filter((v) => v.id !== victim.version.id);
+    trimmedVersions += 1;
+    if (tryWriteDB(db)) return { ok: true, degraded: true, strippedPreview, trimmedVersions };
+  }
+  let strippedActive = 0;
+  for (const project of (db && Array.isArray(db.projects) ? db.projects : [])) {
+    if (!project) continue;
+    const active = activeVersionOfProject(project);
+    if (!active || typeof active.previewHtml !== 'string' || !active.previewHtml.length) continue;
+    active.previewHtml = '';
+    strippedActive += 1;
+    strippedPreview += 1;
+    if (tryWriteDB(db)) return { ok: true, degraded: true, strippedPreview, trimmedVersions };
+  }
+  return { ok: false, degraded: true, strippedPreview, trimmedVersions };
+}
+
+export function saveDB(db) {
+  return saveDBWithReport(db).ok;
 }
 
 export function loadSettings() {
@@ -34,16 +96,25 @@ export function loadSettings() {
       model: 'deepseek-v4.1-flash',
       apiKey: '',
     },
+    server: {
+      enabled: true,
+      baseUrl: ATOMS_SERVER_BASE,
+    },
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const s = JSON.parse(raw);
       if (s && typeof s === 'object') {
+        const server = Object.assign({}, defaults.server, s.server || {});
         return {
           theme: s.theme === 'dark' ? 'dark' : 'light',
           uiLang: s.uiLang === 'zh' || s.uiLang === 'en' ? s.uiLang : '',
           llm: Object.assign({}, defaults.llm, s.llm || {}),
+          server: {
+            enabled: server.enabled !== false,
+            baseUrl: typeof server.baseUrl === 'string' && server.baseUrl.trim() ? server.baseUrl.trim() : defaults.server.baseUrl,
+          },
         };
       }
     }
@@ -72,6 +143,7 @@ export function createProject(idea, lang) {
     activeVersionId: null,
     versions: [],
     messages: [],
+    history: [],
   };
 }
 
@@ -109,6 +181,9 @@ export function appendVersion(project, payload) {
     spec: payload.spec || null,
     source: payload.source || 'forge',
     model: payload.model || '',
+    previewHtml: typeof payload.previewHtml === 'string' ? payload.previewHtml : '',
+    validation: payload.validation && typeof payload.validation === 'object' ? payload.validation : null,
+    meta: payload.meta && typeof payload.meta === 'object' ? payload.meta : null,
     createdAt: Date.now(),
   };
   project.versions.push(version);
@@ -143,19 +218,36 @@ export function deleteProject(db, id) {
 
 export function exportStandaloneHtml(version) {
   if (!version) return '';
-  return combineFiles(version.files);
+  return previewHtmlFor(version);
 }
 
 export async function encodeShare(project, version) {
-  const payload = {
+  const basePayload = {
     v: 1,
     title: version.spec && version.spec.title ? version.spec.title : project.title,
     summary: version.summary || '',
     spec: version.spec || null,
     files: version.files || [],
   };
-  const json = JSON.stringify(payload);
-  return await compressText(json);
+  if (version.validation && typeof version.validation === 'object') {
+    basePayload.validation = version.validation;
+  }
+  const hasPreview = typeof version.previewHtml === 'string' && version.previewHtml.length > 0;
+  if (hasPreview) basePayload.previewHtml = version.previewHtml;
+  let encoded = await compressText(JSON.stringify(basePayload));
+  if (hasPreview && encoded.length > SHARE_PAYLOAD_MAX) {
+    const degraded = {
+      v: 1,
+      title: basePayload.title,
+      summary: basePayload.summary,
+      spec: basePayload.spec,
+      files: basePayload.files,
+      preview_degraded: true,
+    };
+    if (basePayload.validation) degraded.validation = basePayload.validation;
+    encoded = await compressText(JSON.stringify(degraded));
+  }
+  return encoded;
 }
 
 export async function decodeShare(payload) {
@@ -164,6 +256,9 @@ export async function decodeShare(payload) {
   if (!data || data.v !== 1 || !Array.isArray(data.files) || !data.files.some((f) => f.path === 'index.html')) {
     throw new Error('Invalid share payload');
   }
+  if (typeof data.previewHtml !== 'string') data.previewHtml = '';
+  if (data.validation && typeof data.validation !== 'object') data.validation = null;
+  data.preview_degraded = data.preview_degraded === true;
   return data;
 }
 
@@ -176,5 +271,8 @@ export function validateImportedProject(obj) {
     spec: obj.spec && typeof obj.spec === 'object' ? obj.spec : null,
     files: obj.files.filter((f) => f && typeof f.path === 'string' && typeof f.content === 'string')
       .map((f) => ({ path: f.path, content: f.content })),
+    previewHtml: typeof obj.previewHtml === 'string' ? obj.previewHtml : '',
+    validation: obj.validation && typeof obj.validation === 'object' ? obj.validation : null,
+    preview_degraded: obj.preview_degraded === true,
   };
 }

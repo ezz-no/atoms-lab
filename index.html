@@ -58,7 +58,7 @@
       <div class="home-inner">
         <div class="hero-eyebrow" data-i18n="heroEyebrow">AI APP BUILDER · RUNS IN YOUR BROWSER</div>
         <h1><span data-i18n="heroTitleA">Ideas in.</span><br><em data-i18n="heroTitleB">Apps out.</em></h1>
-        <p class="home-sub" data-i18n="heroSub">Describe an app in plain language. An agent plans it, writes the code, shows a live preview and keeps iterating with you — no setup, no backend, no login.</p>
+        <p class="home-sub" data-i18n="heroSub">Describe an app in plain language. The Atoms server agent plans it, writes the code, shows a live preview and keeps iterating with you — no setup, no login, no API key required. Prefer your own model? Switch to BYOK in Settings.</p>
 
         <div class="home-prompt">
           <textarea id="home-input" rows="3" spellcheck="false" data-i18n-ph="homePromptPh" placeholder="Describe the app you want to build…"></textarea>
@@ -77,7 +77,7 @@
           <div class="hs-item"><span class="hs-num">3</span><div><b data-i18n="step3Title">Iterate &amp; share</b><span data-i18n="step3Body">Refine with follow-ups, roll back versions and share a link — all client-side.</span></div></div>
         </div>
         <div class="home-foot">
-          <span>◉</span><span data-i18n="homeFoot">Static site · localStorage persistence · optional bring-your-own model</span>
+          <span>◉</span><span data-i18n="homeFoot">Static site · localStorage persistence · default: Atoms server agent · optional: bring-your-own model key</span>
         </div>
       </div>
     </section>
@@ -154,6 +154,7 @@
       <span class="share-title" id="share-title">Shared app</span>
       <button id="share-remix-btn" class="btn primary sm" type="button"><span data-i18n="remix">Remix this app</span></button>
     </div>
+    <div id="share-degraded" class="share-degraded" hidden></div>
     <iframe id="share-frame" class="share-frame" title="Shared app" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"></iframe>
     <div id="share-error" class="share-error" hidden>
       <div class="pe-art">!</div>

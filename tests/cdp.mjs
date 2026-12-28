@@ -154,37 +154,139 @@ render();`;
   ];
 }
 
+const SERVER_PREVIEW_MARKER = 'ATOMS_SERVER_MOCK_PREVIEW';
+const serverPreviewHtml = `<!doctype html>
+<html><head><meta charset="utf-8"><style>body{font-family:system-ui;padding:24px}#server-marker{color:#e2542c}</style></head>
+<body><div id="server-root"><h1 id="server-marker">` + SERVER_PREVIEW_MARKER + `</h1><p id="server-ready">booting</p></div>
+<script>document.getElementById('server-ready').textContent = 'server-preview-ok';</script></body></html>`;
+
+function serverMockFiles() {
+  return [
+    { path: 'index.html', content: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><div id="root"></div><script src="app.js"></script></body></html>' },
+    { path: 'styles.css', content: 'body{margin:0}' },
+    { path: 'app.js', content: 'const App = () => <div className="server-mock">' + SERVER_PREVIEW_MARKER + '</div>;' },
+  ];
+}
+
 async function main() {
   let mockMode = 'ok';
   let mockDark = false;
+  let serverMockMode = 'ok';
+  const serverTasks = new Map();
+  let serverTaskSeq = 0;
   const mockServer = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
+      const urlPath = new URL(req.url, 'http://127.0.0.1').pathname;
+      let parsedBody = null;
+      try { parsedBody = JSON.parse(body); } catch (e) {}
+      if (urlPath === '/atoms/generate' && req.method === 'POST') {
+        if (serverMockMode === 'disabled') {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: { code: 'disabled', message: 'atoms mock disabled' } }));
+          return;
+        }
+        if (serverMockMode === 'rate_limited') {
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: { code: 'rate_limited', message: 'atoms mock rate limited' } }));
+          return;
+        }
+        const id = 'st_' + (++serverTaskSeq);
+        serverTasks.set(id, { polls: 0, prompt: parsedBody && parsedBody.prompt, lang: parsedBody && parsedBody.lang });
+        res.writeHead(202, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, task_id: id, status: 'queued' }));
+        return;
+      }
+      if (urlPath.startsWith('/atoms/tasks/') && req.method === 'GET') {
+        const id = decodeURIComponent(urlPath.slice('/atoms/tasks/'.length));
+        const task = serverTasks.get(id);
+        if (!task) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: { code: 'not_found', message: 'task not found' } }));
+          return;
+        }
+        task.polls += 1;
+        let payload;
+        if (task.polls === 1) {
+          payload = { ok: true, task_id: id, status: 'queued', stage: 'prepare', progress: { round: 0, max_rounds: 4, tool_calls: 0 } };
+        } else if (task.polls === 2) {
+          payload = { ok: true, task_id: id, status: 'running', stage: 'agent', progress: { round: 1, max_rounds: 4, tool_calls: 1 } };
+        } else if (task.polls === 3) {
+          payload = { ok: true, task_id: id, status: 'running', stage: 'build', progress: { round: 2, max_rounds: 4, tool_calls: 2 } };
+        } else {
+          payload = {
+            ok: true, task_id: id, status: 'succeeded', stage: 'done',
+            progress: { round: 2, max_rounds: 4, tool_calls: 2 },
+            result: {
+              summary: 'Built by mock atoms server',
+              app_type: 'react',
+              files: serverMockFiles(),
+              preview_html: serverPreviewHtml,
+              validation: { verdict: 'pass', issues: [], duration_ms: 42 },
+              meta: { model: 'atoms-mock-1', rounds: 2, tool_calls: 2, duration_ms: 1500 },
+            },
+          };
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payload));
+        return;
+      }
       if (mockMode === 'error') {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: { message: 'mock model subscription inactive' } }));
         return;
       }
-      let userText = '';
-      try {
-        const parsed = JSON.parse(body);
-        userText = (parsed.messages || []).filter((m) => m.role === 'user').map((m) => m.content).join('\n');
-      } catch (e) {}
+      let parsed = null;
+      try { parsed = JSON.parse(body); } catch (e) {}
+      const msgs = (parsed && parsed.messages) || [];
+      const userText = msgs.filter((m) => m.role === 'user').map((m) => m.content).join('\n');
       if (/暗色|dark/i.test(userText)) mockDark = true;
       else if (/浅色|light/i.test(userText)) mockDark = false;
-      const content = JSON.stringify({
-        name: '任务清单',
-        summary: 'Generated by mock model (' + (mockDark ? 'dark' : 'light') + ')',
-        plan: ['Build the app', 'Validate output'],
-        files: mockFiles(mockDark),
+      const toolResults = msgs.filter((m) => m.role === 'tool').map((m) => {
+        try { return JSON.parse(m.content); } catch (e) { return {}; }
       });
+      const wroteIndex = toolResults.some((r) => r && r.ok && r.path === 'index.html');
+      const validated = toolResults.some((r) => r && typeof r.total === 'number');
+      const hasTools = Array.isArray(parsed && parsed.tools) && parsed.tools.length > 0;
+      let message;
+      if (!hasTools) {
+        const content = JSON.stringify({
+          name: '任务清单',
+          summary: 'Generated by mock model (' + (mockDark ? 'dark' : 'light') + ')',
+          plan: ['Build the app', 'Validate output'],
+          files: mockFiles(mockDark),
+        });
+        message = { role: 'assistant', content };
+      } else if (!wroteIndex) {
+        message = {
+          role: 'assistant',
+          content: '',
+          tool_calls: mockFiles(mockDark).map((f, i) => ({
+            id: 'call_w' + i + '_' + Date.now(),
+            type: 'function',
+            function: { name: 'write_file', arguments: JSON.stringify({ path: f.path, content: f.content }) },
+          })),
+        };
+      } else if (!validated) {
+        message = {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{
+            id: 'call_v_' + Date.now(),
+            type: 'function',
+            function: { name: 'validate_app', arguments: '{}' },
+          }],
+        };
+      } else {
+        message = { role: 'assistant', content: 'Generated by mock model (' + (mockDark ? 'dark' : 'light') + ')' };
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }));
+      res.end(JSON.stringify({ choices: [{ message }] }));
     });
   });
   await new Promise((r) => mockServer.listen(0, '127.0.0.1', r));
@@ -256,7 +358,8 @@ async function main() {
     await evalJs(`(() => {
       localStorage.setItem('atomslab.settings.v1', JSON.stringify({
         theme: 'light', uiLang: 'en',
-        llm: { provider: 'custom', baseUrl: 'http://127.0.0.1:${mockPort}/v1', model: 'mock-model', apiKey: 'test-key' }
+        llm: { provider: 'custom', baseUrl: 'http://127.0.0.1:${mockPort}/v1', model: 'mock-model', apiKey: 'test-key' },
+        server: { enabled: false, baseUrl: 'http://127.0.0.1:${mockPort}/atoms' }
       }));
       return true;
     })()`);
@@ -476,8 +579,216 @@ async function main() {
     const guard = await evalJs(`({ modal: !!document.querySelector('#set-save'), projects: document.querySelectorAll('#project-list .project-item').length })`);
     check(guard.modal && guard.projects === 2, 'opens Settings instead of generating without a key', guard);
 
+    console.log('10b) Server mode: configure mock atoms endpoint via Settings UI (no API key)');
+    await evalJs(`document.querySelector('#settings-btn').click(); true`);
+    await sleep(120);
+    const modeUi = await evalJs(`({
+      modeOptions: Array.from(document.querySelectorAll('#set-mode option')).map(o => o.value),
+      byokHidden: document.querySelector('#byok-fields').hidden,
+      serverHidden: document.querySelector('#server-fields').hidden,
+      serverBase: document.querySelector('#set-server-base').value,
+    })`);
+    check(modeUi.modeOptions.includes('server') && modeUi.modeOptions.includes('byok'), 'generation mode options available', modeUi.modeOptions);
+    await evalJs(`(() => {
+      const sel = document.querySelector('#set-mode');
+      sel.value = 'server';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const base = document.querySelector('#set-server-base');
+      base.value = 'http://127.0.0.1:${mockPort}/atoms';
+      return true;
+    })()`);
+    await sleep(60);
+    const modeToggled = await evalJs(`({
+      byokHidden: document.querySelector('#byok-fields').hidden,
+      serverHidden: document.querySelector('#server-fields').hidden,
+      desc: document.querySelector('#set-mode-desc').textContent,
+      key: document.querySelector('#set-key').value,
+    })`);
+    check(modeToggled.serverHidden === false && modeToggled.byokHidden === true, 'server mode shows endpoint, hides BYOK form', modeToggled);
+    check(modeToggled.key === '', 'API key is empty — evaluator needs no key');
+    await evalJs(`document.querySelector('#set-save').click(); true`);
+    await sleep(150);
+    const serverProvider = await evalJs(`({ label: document.querySelector('#provider-label').textContent, dot: document.querySelector('#provider-dot').className })`);
+    check(/Server/i.test(serverProvider.label) && serverProvider.dot.includes('llm'), 'provider label shows server mode', serverProvider);
+
+    console.log('10c) Server generation: no key, staged trace, self-contained preview_html, persistence');
+    const projectsBeforeServer = await evalJs(`document.querySelectorAll('#project-list .project-item').length`);
+    await evalJs(`document.querySelector('#brand-btn').click(); true`);
+    await sleep(120);
+    await evalJs(`document.querySelector('#home-templates [data-tpl="todo"]').click(); true`);
+    await waitUntil(() => {
+      const f = document.querySelector('#preview-frame');
+      return document.querySelector('#ver-count') && document.querySelector('#ver-count').textContent === '1'
+        && f && f.srcdoc.includes('ATOMS_SERVER_MOCK_PREVIEW')
+        && f.contentDocument && f.contentDocument.querySelector('#server-marker');
+    }, 'server generation done', 30000);
+    const serverRun = await evalJs(`(() => {
+      const f = document.querySelector('#preview-frame');
+      const steps = Array.from(document.querySelectorAll('#messages .trace-step'));
+      return {
+        projects: document.querySelectorAll('#project-list .project-item').length,
+        verCount: document.querySelector('#ver-count').textContent,
+        badge: document.querySelector('#top-badge').textContent,
+        steps: steps.length,
+        doneSteps: steps.filter(s => s.classList.contains('done')).length,
+        stepText: steps.map(s => s.textContent).join(' | '),
+        srcdocHasMarker: f.srcdoc.includes('ATOMS_SERVER_MOCK_PREVIEW'),
+        marker: f.contentDocument.querySelector('#server-marker').textContent,
+        ready: f.contentDocument.querySelector('#server-ready').textContent,
+        pid: location.hash.replace(/^#p=/, ''),
+        stored: localStorage.getItem('atomslab.db.v1') || '',
+      };
+    })()`);
+    check(serverRun.projects === projectsBeforeServer + 1, 'server generation creates project without API key', serverRun.projects);
+    check(serverRun.verCount === '1' && /v1/.test(serverRun.badge) && serverRun.badge.includes('atoms-mock-1'), 'server version saved with server model meta', serverRun.badge);
+    check(serverRun.steps >= 5 && serverRun.doneSteps >= 4 && /Server|Call model/.test(serverRun.stepText), 'trace progress steps rendered for server task', serverRun.steps);
+    check(serverRun.srcdocHasMarker && serverRun.marker === 'ATOMS_SERVER_MOCK_PREVIEW', 'preview iframe uses server preview_html', { marker: serverRun.marker });
+    check(serverRun.ready === 'server-preview-ok', 'preview_html inline script executed', serverRun.ready);
+    check(serverRun.stored.includes('previewHtml') && serverRun.stored.includes('ATOMS_SERVER_MOCK_PREVIEW') && serverRun.stored.includes('atoms-mock-1'), 'previewHtml + validation/meta persisted', serverRun.stored.length);
+    const serverPid = serverRun.pid;
+    await shot('server-workspace.png');
+
+    await cdp.send('Page.reload', {}, sid);
+    await waitUntil(() => {
+      const f = document.querySelector('#preview-frame');
+      return document.querySelector('#ver-count') && document.querySelector('#ver-count').textContent === '1'
+        && f && f.srcdoc.includes('ATOMS_SERVER_MOCK_PREVIEW')
+        && f.contentDocument && f.contentDocument.querySelector('#server-marker');
+    }, 'server project restored after reload', 20000);
+    const restoredServer = await evalJs(`({
+      projects: document.querySelectorAll('#project-list .project-item').length,
+      verCount: document.querySelector('#ver-count').textContent,
+      provider: document.querySelector('#provider-label').textContent,
+      preview: document.querySelector('#preview-frame').contentDocument.querySelector('#server-marker').textContent,
+    })`);
+    check(restoredServer.verCount === '1' && restoredServer.preview === 'ATOMS_SERVER_MOCK_PREVIEW', 'server version + previewHtml restored after reload', restoredServer);
+    check(restoredServer.projects === projectsBeforeServer + 1 && /Server/i.test(restoredServer.provider), 'server settings + projects persist', restoredServer);
+
+    console.log('10d) Server export & share paths');
+    await evalJs(`(() => {
+      window.__exportedHtml = null;
+      const orig = URL.createObjectURL;
+      window.__origCreateObjectURL = orig;
+      URL.createObjectURL = function (blob) {
+        try { blob.text().then((t) => { window.__exportedHtml = t; }); } catch (e) {}
+        return orig.call(URL, blob);
+      };
+      return true;
+    })()`);
+    await evalJs(`document.querySelector('#export-btn').click(); true`);
+    await waitUntil(() => typeof window.__exportedHtml === 'string' && window.__exportedHtml.includes('ATOMS_SERVER_MOCK_PREVIEW'), 'standalone export contains preview_html', 8000);
+    await evalJs(`(() => { if (window.__origCreateObjectURL) URL.createObjectURL = window.__origCreateObjectURL; return true; })()`);
+    const exportToast = await evalJs(`document.querySelector('#toast').textContent`);
+    check(/Exported/i.test(exportToast), 'export toast shown', exportToast);
+
+    await evalJs(`document.querySelector('#share-btn').click(); true`);
+    await waitUntil(() => !!document.querySelector('#share-url-input') && document.querySelector('#share-url-input').value.includes('#share='), 'server share link generated', 10000);
+    const serverShareUrl = await evalJs(`document.querySelector('#share-url-input').value`);
+    check(serverShareUrl.includes('#share=') && serverShareUrl.length > 300, 'server share link built', serverShareUrl.length);
+    await cdp.send('Page.navigate', { url: serverShareUrl }, sid);
+    await waitUntilExpr(`(() => {
+      const f = document.querySelector('#share-frame');
+      return !document.querySelector('#share-view').hidden && f && f.srcdoc.includes('ATOMS_SERVER_MOCK_PREVIEW')
+        && f.contentDocument && f.contentDocument.querySelector('#server-marker');
+    })()`, 'server share view loads preview_html', 15000);
+    const shareViewInfo = await evalJs(`({
+      marker: document.querySelector('#share-frame').contentDocument.querySelector('#server-marker').textContent,
+      degradedHidden: document.querySelector('#share-degraded').hidden,
+      remixVisible: !document.querySelector('#share-remix-btn').hidden,
+    })`);
+    check(shareViewInfo.marker === 'ATOMS_SERVER_MOCK_PREVIEW' && shareViewInfo.degradedHidden && shareViewInfo.remixVisible, 'share view renders preview_html without degradation notice', shareViewInfo);
+    await cdp.send('Page.navigate', { url: BASE + '#p=' + serverPid }, sid);
+    await waitUntil(() => document.querySelector('#ver-count') && document.querySelector('#ver-count').textContent === '1', 'back to server project', 15000);
+
+    console.log('10e) Server error codes show Chinese messages and do not pollute versions');
+    const beforeServerErrors = await evalJs(`({ ver: document.querySelector('#ver-count').textContent, projects: document.querySelectorAll('#project-list .project-item').length, msgs: document.querySelectorAll('#messages .msg').length })`);
+    serverMockMode = 'disabled';
+    await evalJs(`(() => {
+      const c = document.querySelector('#composer-input');
+      c.value = 'trigger disabled';
+      c.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#send-btn').click();
+      return true;
+    })()`);
+    await waitUntil(() => {
+      const msgs = document.querySelectorAll('#messages .msg.agent');
+      const last = msgs[msgs.length - 1];
+      return last && /已关闭|关闭/.test(last.textContent) && last.querySelector('.trace-step.error');
+    }, 'disabled error shown', 15000);
+    const disabledInfo = await evalJs(`(() => {
+      const last = Array.from(document.querySelectorAll('#messages .msg.agent')).pop();
+      return { text: last.textContent, ver: document.querySelector('#ver-count').textContent, projects: document.querySelectorAll('#project-list .project-item').length };
+    })()`);
+    check(/关闭/.test(disabledInfo.text), 'disabled 404 mapped to Chinese message', disabledInfo.text.slice(0, 120));
+    check(disabledInfo.ver === beforeServerErrors.ver && disabledInfo.projects === beforeServerErrors.projects, 'disabled error does not create version/project', { before: beforeServerErrors, after: disabledInfo });
+
+    serverMockMode = 'rate_limited';
+    await evalJs(`(() => {
+      const c = document.querySelector('#composer-input');
+      c.value = 'trigger rate limit';
+      c.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#send-btn').click();
+      return true;
+    })()`);
+    await waitUntil(() => {
+      const msgs = document.querySelectorAll('#messages .msg.agent');
+      const last = msgs[msgs.length - 1];
+      return last && /频繁/.test(last.textContent) && last.querySelector('.trace-step.error');
+    }, 'rate limit error shown', 15000);
+    const rateInfo = await evalJs(`(() => {
+      const last = Array.from(document.querySelectorAll('#messages .msg.agent')).pop();
+      return { text: last.textContent, ver: document.querySelector('#ver-count').textContent, projects: document.querySelectorAll('#project-list .project-item').length };
+    })()`);
+    check(/频繁/.test(rateInfo.text), 'rate_limited 429 mapped to Chinese message', rateInfo.text.slice(0, 120));
+    check(rateInfo.ver === beforeServerErrors.ver && rateInfo.projects === beforeServerErrors.projects, 'rate_limited error does not pollute versions', { before: beforeServerErrors, after: rateInfo });
+    serverMockMode = 'ok';
+
+    console.log('10f) Oversized share degrades payload and shows receiver notice');
+    await evalJs(`(() => {
+      const db = JSON.parse(localStorage.getItem('atomslab.db.v1'));
+      const p = db.projects.find((x) => x.id === '${serverPid}');
+      const v = p.versions[p.versions.length - 1];
+      let seed = 123456789;
+      let rnd = '';
+      for (let i = 0; i < 20000; i++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rnd += String.fromCharCode(33 + (seed % 90));
+      }
+      v.previewHtml = '<!doctype html><html><body>' + rnd + '</body></html>';
+      v.files = [
+        { path: 'index.html', content: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1 id="degraded-app">Degraded preview</h1><script src="app.js"></script></body></html>' },
+        { path: 'styles.css', content: 'body{font-family:system-ui}' },
+        { path: 'app.js', content: 'document.title = "degraded";' },
+      ];
+      localStorage.setItem('atomslab.db.v1', JSON.stringify(db));
+      return true;
+    })()`);
+    await cdp.send('Page.reload', {}, sid);
+    await waitUntil(() => document.querySelector('#ver-count') && document.querySelector('#ver-count').textContent === '1', 'degraded project reloaded', 15000);
+    await evalJs(`document.querySelector('#share-btn').click(); true`);
+    await waitUntil(() => !!document.querySelector('#share-url-input') && document.querySelector('#share-url-input').value.includes('#share='), 'degraded share link generated', 10000);
+    const degradedShareUrl = await evalJs(`document.querySelector('#share-url-input').value`);
+    check(degradedShareUrl.length < 20000, 'oversized preview_html dropped from share URL', degradedShareUrl.length);
+    await cdp.send('Page.navigate', { url: degradedShareUrl }, sid);
+    await waitUntilExpr(`(() => {
+      const note = document.querySelector('#share-degraded');
+      return !document.querySelector('#share-view').hidden && note && !note.hidden && note.textContent.trim().length > 0;
+    })()`, 'degraded share notice shown', 15000);
+    const degradedView = await evalJs(`({
+      note: document.querySelector('#share-degraded').textContent,
+      srcdocLen: document.querySelector('#share-frame').srcdoc.length,
+    })`);
+    check(/inline runtime|内联运行时/i.test(degradedView.note), 'receiver sees degraded share notice', degradedView.note);
+    await evalJs(`document.querySelector('#share-remix-btn').click(); true`);
+    await waitUntil(() => document.querySelector('#share-view').hidden && !document.querySelector('#workspace').hidden, 'degraded remix created', 10000);
+    const degradedRemix = await evalJs(`(() => {
+      const last = Array.from(document.querySelectorAll('#messages .msg.agent')).pop();
+      return { text: last ? last.textContent : '', ver: document.querySelector('#ver-count').textContent };
+    })()`);
+    check(/inline runtime|内联运行时/i.test(degradedRemix.text) && degradedRemix.ver === '1', 'remixed degraded app warns and creates version', degradedRemix);
+
     console.log('11) Console errors');
-    const realErrors = consoleErrors.filter((e) => !/favicon\.ico/.test(e) && !/status of 500/.test(e));
+    const realErrors = consoleErrors.filter((e) => !/favicon\.ico/.test(e) && !/status of (404|429|500)/.test(e));
     check(realErrors.length === 0, 'no unexpected console/runtime errors', realErrors.slice(0, 5));
 
     if (failures.length) {

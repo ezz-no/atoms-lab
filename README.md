@@ -4,9 +4,9 @@
 
 - **在线体验**：https://ezz-no.github.io/atoms-lab/
 - **源码**：https://github.com/ezz-no/atoms-lab
-- **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），**无后端、无构建步骤、无需注册**
-- **默认模型供应商**：OpenCode（`https://api.roroll.fun/opencode`，同源代理至 OpenCode Go 官方端点），也支持任意 OpenAI 兼容接口
-- **重要说明**：项目里**没有任何本地模板拼装 / 确定性假生成 / 离线回退**。所有应用代码都来自模型响应；模型不可用时只报错，不伪造产物。
+- **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），**无构建步骤、无需注册**
+- **默认生成方式**：Atoms 服务端匿名接口（`https://api.roroll.fun/api/atoms`），评估者**无需提供 API Key**；设置里可切换为 BYOK，用浏览器直连 OpenCode（`https://api.roroll.fun/opencode`）或其他 OpenAI 兼容接口
+- **重要说明**：项目里**没有任何本地模板拼装 / 确定性假生成 / 离线回退**。所有应用代码都来自模型 / 服务端智能体响应；服务不可用时只报错，不伪造产物。
 
 ![首页](docs/home.png)
 
@@ -15,8 +15,10 @@
 - [这是什么](#这是什么)
 - [功能一览](#功能一览)
 - [实现思路与关键取舍](#实现思路与关键取舍)
-- [OpenCode 供应商与模型配置](#opencode-供应商与模型配置)
+- [服务端匿名生成（默认）](#服务端匿名生成默认)
+- [OpenCode 供应商与模型配置（BYOK）](#opencode-供应商与模型配置byok)
 - [生成与校验管线](#生成与校验管线)
+- [最小多轮 Agent 设计](docs/agent.md)
 - [数据模型与持久化](#数据模型与持久化)
 - [当前完成程度](#当前完成程度)
 - [如果继续投入时间](#如果继续投入时间)
@@ -28,11 +30,11 @@
 
 Atoms 的核心体验是「描述 → 智能体生成 → 可视化预览 → 持续迭代」。这个 Demo 把这条主链路完整搬进了浏览器：
 
-1. 在「设置 → 生成引擎」里配置 OpenCode 或其他 OpenAI 兼容模型的 API Key；
+1. 打开首页即可直接生成：默认走 Atoms 服务端匿名接口，不需要 API Key；需要自带模型时在「设置 → 生成方式」切换到 BYOK 并配置 OpenCode 或其他 OpenAI 兼容模型；
 2. 在首页描述想要的应用，或点选一个起始 prompt 模板；
-3. 观看真实请求过程：准备请求 → 调用模型 → 写入模型返回的文件 → 代码校验 → 构建预览；
+3. 观看智能体执行过程：服务端模式提交任务并轮询阶段 / 轮次 / 工具调用进度；BYOK 模式在浏览器内跑模型调用与工具调用循环（写文件 / 校验 / 修复）→ 构建预览；
 4. 在右侧沙盒 iframe 里直接操作生成出来的应用（它有自己的 `localStorage` 持久化）；
-5. 在对话里继续追问修改：每次都会把**当前全部文件**连同新要求发回模型，生成新版本；
+5. 在对话里继续追问修改：每轮把最近对话与**当前工作区文件**一起发回模型，由智能体在现有应用上修改并生成新版本；
 6. 随时切回历史版本、查看源码、导出单文件 HTML，或生成一个**不依赖服务器**的分享链接（应用被 gzip 压缩后编码在 URL fragment 里，对方打开即可预览并一键 Remix）。
 
 ![工作台](docs/workspace.png)
@@ -41,8 +43,10 @@ Atoms 的核心体验是「描述 → 智能体生成 → 可视化预览 → �
 
 | 能力 | 说明 |
 | --- | --- |
-| 真实模型驱动 | 描述与迭代请求直接发送给配置的大模型，由其输出完整应用文件；零硬编码生成逻辑 |
-| OpenCode 默认接入 | 预置 Go 官方 chat-completions 地址与模型列表（deepseek-v4.1-flash / glm-5.3 / kimi-k3 / minimax-m3.1-flash 等） |
+| 真实模型驱动 | 描述与迭代请求交给真实模型 / 服务端智能体，由其输出完整应用文件；零硬编码生成逻辑 |
+| 服务端模式（默认） | 无需 API Key：提交匿名生成任务 → 轮询进度（stage / round / tool_calls）→ 接收 `files` + 自包含 `preview_html` + `validation` + `meta`；支持迭代时携带当前文件与对话历史 |
+| BYOK 兜底 | 设置里切换为自带 Key，在浏览器内运行最小多轮 Agent；OpenCode 为默认供应商，也支持 OpenAI / DeepSeek / OpenRouter / 自定义端点 |
+| 多轮工具调用 Agent | BYOK 模式下模型通过 `write_file` / `delete_file` / `validate_app` 三个工具在浏览器工作区里读写文件、校验并自行修复；按项目保留文字对话历史 |
 | 真实可交互预览 | 模型产出的应用在沙盒 iframe 中运行，支持自己的状态与 `localStorage` 持久化 |
 | 智能体执行轨迹 | 实时展示每一步（准备请求 / 调用模型 / 写入各文件 / 校验），最终回复附带可折叠 trace、模型名与版本号 |
 | 代码校验 | 检查文档结构、CSS 花括号配对、JavaScript 语法（`new Function` 编译检查）、是否依赖外部网络，并展示通过项与告警 |
@@ -62,13 +66,19 @@ Atoms 的核心体验是「描述 → 智能体生成 → 可视化预览 → �
 flowchart LR
   subgraph Browser["浏览器（GitHub Pages 静态托管）"]
     UI["UI 工作台<br/>项目 / 对话 / 预览 / 代码 / 版本"]
-    LLM["真实模型调用<br/>OpenCode / OpenAI 兼容 /chat/completions"]
-    PIPE["产物管线<br/>JSON 解析 · 文件白名单 · 校验 · 内联预览"]
-    STORE["localStorage<br/>项目、版本、消息、设置"]
+    LLM["BYOK 模型调用<br/>OpenCode / OpenAI 兼容 /chat/completions"]
+    AGENT["最小 Agent 循环（BYOK）<br/>tool_calls ⇄ 工作区（index.html / styles.css / app.js）"]
+    PIPE["产物管线<br/>文件白名单 · 校验 · preview_html / 内联预览"]
+    STORE["localStorage<br/>项目、版本、消息、history、设置"]
     PREVIEW["沙盒 iframe<br/>生成应用 + 自有 localStorage"]
-    SHARE["分享编码<br/>gzip + base64url → URL hash"]
+    SHARE["分享编码<br/>gzip + base64url → URL hash（超长降级）"]
   end
-  UI --> LLM --> PIPE --> PREVIEW
+  SERVER["Atoms 服务端匿名接口<br/>/api/atoms/generate + /tasks/:id"]
+  UI --> SERVER
+  SERVER --> PIPE
+  UI --> AGENT
+  AGENT <--> LLM
+  AGENT --> PIPE --> PREVIEW
   UI --> STORE
   UI --> SHARE
 ```
@@ -77,19 +87,32 @@ flowchart LR
 
 | 决策 | 原因 | 代价 |
 | --- | --- | --- |
-| **只接真实模型，删除确定性生成器** | "AI 生成应用"应来自模型推理；硬编码模板会让 Demo 变成静态假演示 | 首次使用必须配置一个可用的模型 API Key 与有效订阅；无 Key 时明确提示配置，不生成任何代码 |
-| **默认 OpenCode（远程 CORS 代理）** | 代理 `https://api.roroll.fun/opencode` 转发到 OpenCode Go 官方端点并补 CORS 头，静态页面上任何访问者填自己的 Key 即可用；模型池覆盖 DeepSeek / GLM / Kimi / MiniMax 等 | 代理只转发流量、不存 Key（Key 仍只存访问者浏览器 localStorage）；代理不做速率限制，仅用于面试演示 |
-| **纯静态、无后端** | GitHub Pages 直接托管；无需服务器、无冷启动；项目/对话数据不出浏览器 | 没有跨设备云同步；分享依赖 URL 长度；API Key 只能放浏览器本地 |
-| **API Key 仅存 localStorage** | 免去账号体系和后端密钥存储，Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用时，应加一层服务端代理/配额 |
+| **只接真实模型，删除确定性生成器** | "AI 生成应用"应来自模型推理；硬编码模板会让 Demo 变成静态假演示 | 服务 / 模型不可用时只报错，不生成任何代码；默认服务端模式依赖远端配额 |
+| **默认 Atoms 服务端匿名接口** | 评估者无需提供 API Key，打开即用；服务端智能体完成生成、校验并返回自包含 `preview_html`，任何浏览器都能直接预览 | 依赖 `api.roroll.fun` 在线与配额；匿名接口有频率 / 每日上限，超限映射为中文错误并建议改用 BYOK |
+| **BYOK 作为兜底** | 自带 Key 时可在浏览器内复用同一套最小工具调用 Agent；OpenCode 代理 `https://api.roroll.fun/opencode` 补 CORS 头，模型池覆盖 DeepSeek / GLM / Kimi / MiniMax 等 | 浏览器直连受服务商 CORS 与速率限制影响；需要支持 `tools` / `tool_calls` 的模型；最多 8 轮、单次 180s 超时 |
+| **`preview_html` 贯通** | 服务端返回的自包含 HTML 直接作为预览、导出与分享的唯一产物；没有 `preview_html` 时才回退到三文件内联 | 服务端校验由服务端完成，前端跳过 `new Function` 语法检查；`preview_html` 可能较大并占用 localStorage / 分享长度 |
+| **纯静态、无后端** | 站点仅由 GitHub Pages 托管，无需构建、无冷启动；项目/对话数据只存浏览器 | 默认生成依赖外部服务端接口；没有跨设备云同步；分享依赖 URL 长度 |
+| **API Key 仅存 localStorage（仅 BYOK）** | 服务端模式不需要 Key；BYOK 的 Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用时，应加一层服务端代理 / 配额 |
 | **生成物约束为 `index.html` / `styles.css` / `app.js`** | 预览、导出、分享、校验共用同一条管线；纯原生无构建 | 不支持 npm 依赖与前端框架；换来完全可控、可离线打开的产物 |
 | **预览 `srcdoc` + `allow-same-origin`** | 生成应用可使用 `localStorage`，迭代后数据不丢；父页可读取预览文档做验证 | 只运行受约束的模型产物；对外部不可信代码需更严格的沙盒 |
 | **分享编码进 URL fragment** | 静态站点无服务器，fragment 不发送到服务器，天然私有且可离线解析 | 链接有数 KB 级长度，个别聊天工具可能折叠但不影响打开 |
 | **版本不可变 + 稳定数据 key** | 回退只是切换快照；生成应用的数据 key 基于项目 id，模型改写后用户数据仍在 | 版本占 localStorage（约 5MB 上限），提供导出备份与清空入口 |
 | **不引入 UI 框架/构建工具** | 原生 ES Modules，零依赖、零编译；上传即运行 | 组件复用靠模块与函数而非框架；代码量小、逻辑清晰 |
 
-## OpenCode 供应商与模型配置
+## 服务端匿名生成（默认）
 
-默认配置指向部署在 `api.roroll.fun` 上的 OpenCode Go 代理（同一套 nginx 配置见 `deploy/opencode-proxy.conf` 与 `deploy/opencode-proxy-map.conf`），代理转发到 OpenCode Go 官方 OpenAI 兼容接入（模型清单见 `https://opencode.ai/inference/go/v1/models`）：
+默认设置（`settings.server.enabled = true`）下，页面不发送任何 API Key，直接调用部署在 `api.roroll.fun` 的 Atoms 匿名生成接口（地址可在「设置 → 服务端地址」修改）：
+
+- **提交任务**：`POST https://api.roroll.fun/api/atoms/generate`，请求体包含 `prompt`、`lang`、可选的 `files`（当前工作区文件）与 `history`（最近对话文字）；返回 `202 { task_id, status }`
+- **轮询进度**：`GET https://api.roroll.fun/api/atoms/tasks/:task_id`，返回 `status`（`queued` / `running` / `succeeded` / `failed` / `expired`）、`stage`、`progress`（`round` / `max_rounds` / `tool_calls`）；前端把进度映射为实时 trace 步骤
+- **结果结构**：`result.files`、自包含 `result.preview_html`、`result.validation`（`verdict` / `issues` / `duration_ms`）、`result.meta`（模型、轮次、工具调用数、耗时）
+- **超时与取消**：整体超时 300s、轮询间隔 1.2s，trace 提供取消按钮；网络 / 超时 / 轮次失败不创建版本
+- **配额与错误**：`rate_limited` / `daily_limit` / `busy` / `disabled` / `expired` / `payload_too_large` 等错误码映射为中文提示，并建议稍后重试或改用 BYOK
+- **大预览落盘**：`localStorage` 写满时先剥离旧版本的 `preview_html`，仍不够再裁剪旧版本，并在界面提示；分享链接超过 8000 字符时降级为只携带三文件，接收方看到「使用内联运行时」提示
+
+## OpenCode 供应商与模型配置（BYOK）
+
+以下配置仅在「设置 → 生成方式」切换到 **BYOK** 时使用。默认配置指向部署在 `api.roroll.fun` 上的 OpenCode Go 代理（同一套 nginx 配置见 `deploy/opencode-proxy.conf` 与 `deploy/opencode-proxy-map.conf`），代理转发到 OpenCode Go 官方 OpenAI 兼容接入（模型清单见 `https://opencode.ai/inference/go/v1/models`）：
 
 - **Base URL**：`https://api.roroll.fun/opencode`（`POST ${baseUrl}/chat/completions` → 上游 `https://opencode.ai/inference/go/openai/v1/chat/completions`）
 - **请求地址**：`${baseUrl}/chat/completions`（`POST`，`Authorization: Bearer <API Key>`，Go 端点另带 `x-opencode-session`）
@@ -98,7 +121,7 @@ flowchart LR
 
 使用步骤：
 
-1. 打开工作台左下角「设置」（或首次生成时自动弹出）；
+1. 打开工作台左下角「设置」，把生成方式切到 **自带模型 Key（BYOK）**；
 2. 服务商选 **OpenCode**（会自动填入 Base URL 和默认模型）；
 3. 粘贴你的 API Key，点「保存」；
 4. 确认你的 OpenCode 订阅处于有效状态；若接口返回鉴权 / 订阅错误，会原样显示在对话和 trace 里。
@@ -107,63 +130,72 @@ flowchart LR
 
 > **安全**：仓库与公开页面**不包含任何 API Key**。密钥只保存在单个浏览器的 `localStorage`，并直接发往所填端点。不要把个人 Key 提交进仓库。
 
-## 生成与校验管线
+## Agent 生成与校验管线
 
-模型被要求仅返回严格 JSON：
+默认服务端模式下，由服务端智能体完成工具调用循环与校验，前端负责提交任务、轮询进度、归一化产物（`files` / `preview_html` / `validation` / `meta`）并落成不可变版本。BYOK 模式下，生成不再是「一次请求返回整份 JSON」，而是浏览器内的一个最小工具调用 Agent（完整设计、做了/没做清单见 [最小多轮 Agent 设计](docs/agent.md)）：
 
-```json
-{
-  "name": "应用名称",
-  "summary": "本次生成/修改说明",
-  "plan": ["步骤 1", "步骤 2"],
-  "files": [
-    { "path": "index.html", "content": "..." },
-    { "path": "styles.css", "content": "..." },
-    { "path": "app.js", "content": "..." }
-  ]
-}
+```mermaid
+flowchart TD
+  U["用户需求 / 迭代修改"] --> S["组装 messages<br/>system（规则 + 当前工作区文件）<br/>+ 最近 12 条历史文字 + 本轮需求"]
+  S --> M["调用模型（带 tools）"]
+  M --> D{"返回 tool_calls?"}
+  D -- "是" --> T["执行工具<br/>write_file / delete_file / validate_app"]
+  T --> M
+  D -- "否" --> F["最终文字总结"]
+  F --> V["本地 validateFiles 复检<br/>创建不可变版本"]
 ```
 
-前端处理：
+**工具面**
 
-1. **解析**：支持纯 JSON、`` ```json `` 代码围栏以及从中提取首个 `{...}` 块；
-2. **白名单**：只允许 `index.html`、`styles.css`、`app.js`，并要求必须包含 `index.html`；
-3. **校验**：文档结构 / CSS 花括号配对 / JS `new Function` 语法检查 / 外部网络依赖（结果写入 trace，告警追加到回复）；
-4. **内联预览**：把 `styles.css` 与 `app.js` 注入 `index.html` 生成 `srcdoc`；导出与分享复用同一份文件集；
-5. **失败处理**：网络/CORS/非 2xx/JSON 错误时标记失败步骤、展示模型返回的原始错误信息，**不创建版本、不回退到任何本地假生成**。
+| 工具 | 行为 | 失败处理 |
+| --- | --- | --- |
+| `write_file(path, content)` | 覆盖写 `index.html` / `styles.css` / `app.js` 之一（只允许白名单） | 返回 `{ok:false, error}` 给模型，不中断循环 |
+| `delete_file(path)` | 删除 `styles.css` / `app.js`；禁止删除 `index.html` | 同上 |
+| `validate_app()` | 对当前工作区跑静态校验（HTML 结构 / CSS 花括号 / JS 语法 / 外部依赖） | 返回失败项列表，模型据此继续修复 |
 
-迭代时，请求会带上当前版本的完整文件内容，让模型做完整改写并返回新版本；历史版本保持不可变。
+**关键规则**
+
+1. **多轮上下文**：每轮重建 `system`（规则 + 当前三个文件完整内容）+ 最近 12 条历史文字（需求与最终总结）+ 本轮需求；工具调用轨迹只在当轮循环内回喂，不跨轮重放。`project.history` 最多存 60 条，失败/取消的轮次不写入。
+2. **护栏**：最多 8 轮（`MAX_ROUNDS`）；单次请求 180s 超时；trace 提供取消按钮；结束时必须存在 `index.html`；随后本地再跑一次 `validateFiles` 作为最终门禁。
+3. **内联预览**：优先使用服务端返回的 `preview_html`；缺失时才把 `styles.css` 与 `app.js` 注入 `index.html` 生成 `srcdoc`；导出与分享复用同一份产物。
+4. **失败处理**：网络 / CORS / 非 2xx / 超时 / 超轮次 / 取消 / 服务端错误码时标记失败步骤、展示可读错误信息，**不创建版本、不回退到任何本地假生成**。
+5. **无确定性生成器**：没有任何模板拼装或硬编码回退，所有代码都来自模型工具调用或服务端智能体返回的内容。
 
 ## 数据模型与持久化
 
 | localStorage key | 内容 |
 | --- | --- |
-| `atomslab.db.v1` | `{ projects: [{ id, title, lang, activeVersionId, versions[], messages[], createdAt, updatedAt }] }` |
-| `atomslab.settings.v1` | `{ theme, uiLang, llm: { provider, baseUrl, model, apiKey } }` |
+| `atomslab.db.v1` | `{ projects: [{ id, title, lang, activeVersionId, versions[], messages[], history[], createdAt, updatedAt }] }` |
+| `atomslab.settings.v1` | `{ theme, uiLang, llm: { provider, baseUrl, model, apiKey }, server: { enabled, baseUrl } }` |
 | 生成应用自己的 key | 由模型生成的页面自行写入（预览同源 iframe，按项目隔离） |
 
-- **版本**：`{ id, idx, prompt, summary, plan, files[], spec, source, model, createdAt }`，不可变；迭代/回退只切换 `activeVersionId`。
+- **版本**：`{ id, idx, prompt, summary, plan, files[], previewHtml, validation, meta, spec, source, model, createdAt }`，不可变；迭代/回退只切换 `activeVersionId`；`plan` 记录本轮 trace 步骤标签。
+- **历史**：`history[]` 存 `{ role: 'user' | 'assistant', content }`，只含需求与最终总结（不含工具调用轨迹），供下一轮拼上下文；旧项目首次运行自动从 `messages` 回填。
 - **消息**：`{ id, role, content, meta: { versionId, idx, steps, plan, source, model, error } }`，记录对话与可折叠的 agent trace。
-- **备份**：设置面板可导出 / 导入整个工作区 JSON；存储写满时提示导出备份并清理旧项目。
+- **备份**：设置面板可导出 / 导入整个工作区 JSON；存储写满时按「剥离旧版本 `preview_html` → 裁剪旧版本 → 剥离当前 `preview_html`」逐级降级，并在界面提示。
+- **分享降级**：编码后的链接超过 8000 字符且含 `preview_html` 时丢弃它，仅携带三文件；接收方看到内联运行时提示，Remix 后仍会得到完整文件。
 
 ## 当前完成程度
 
 ### 已完成
 
-- 真实模型驱动的完整主链路：配置模型 → 描述/模板 → 生成 → 预览 → 迭代 → 版本回退 → 分享 / Remix → 导出
-- OpenCode 默认供应商 + OpenAI / DeepSeek / OpenRouter / 自定义兼容端点；模型 datalist 选择
-- 智能体执行轨迹、4 项代码校验、模型调用失败显式报错（无假生成 / 无回退）
+- 默认 Atoms 服务端匿名生成（无需 API Key）：提交任务、轮询阶段 / 轮次 / 工具调用进度、消费 `preview_html` / `validation` / `meta`，错误码映射为中文提示
+- BYOK 兜底 + 最小多轮 Agent：工具调用循环（`write_file` / `delete_file` / `validate_app`）、校验失败回喂修复、按项目持久化对话历史、8 轮上限 / 180s 超时 / 取消按钮
+- 供应商：OpenCode（BYOK 默认，远程 CORS 代理）+ OpenAI / DeepSeek / OpenRouter / 自定义兼容端点；模型 datalist 选择
+- 智能体执行轨迹（服务端模式映射进度；BYOK 每轮模型调用 + 每次工具调用 + 耗时）、4 项代码校验（服务端产物跳过前端语法复检）、失败显式报错（无假生成 / 无回退）
 - 多文件代码视图（语法高亮 / 行号 / 复制）、版本历史
-- 纯前端分享链接（gzip + base64url）、Remix、单文件 HTML 导出、JSON 备份导入导出
+- 纯前端分享链接（gzip + base64url，超长自动降级并提示）、Remix、单文件 HTML 导出（优先 `preview_html`）、JSON 备份导入导出
+- 配额与存储降级：`localStorage` 写满逐级剥离 / 裁剪并提示；服务端配额 / 限流错误给出可读原因
 - 响应式：桌面三栏 / 移动抽屉 + Chat·Preview 切换；亮暗主题；中英双语界面
-- 自动化：9 组 Node 单测 + 无头 Chrome E2E（使用本地 mock 模型端点验证请求/生成/迭代/分享/持久化/移动端/无 Key 拦截/失败不产版本）
+- 自动化：25 组 Node 单测（含服务端提交 / 轮询 / 错误映射 / 进度映射 / `preview_html` / 分享与存储降级）+ 无头 Chrome E2E（mock 模型与服务端，验证 BYOK 与服务端双路径、生成/迭代/分享/降级/持久化/移动端/错误不产版本）
 
 ### 已知边界（未做 / 取舍）
 
-- 必须有可用模型与有效订阅才能生成；离线状态下不会产出任何应用
-- 浏览器直连模型，受服务商 CORS 与速率限制影响；不支持流式输出
+- 默认服务端模式依赖 `api.roroll.fun/api/atoms` 在线与配额（匿名限流 / 每日上限），不可用时只报错，不本地伪造；BYOK 模式下必须有支持 OpenAI `tools` / `tool_calls` 的模型与有效订阅
+- **不支持流式输出**，任务执行期间只有阶段 / 轮次 / 耗时进度；服务端模式由服务端校验，前端仅做结构等兜底检查
+- 工具调用轨迹不跨轮重放，历史只保留最近 12 条文字消息；无 token 预算统计 / 上下文压缩；单轮工具串行执行，写文件只能整文件覆盖
+- 生成代码只做静态校验（`validate_app` + 最终复检），没有在沙盒里真正执行生成应用并捕获运行时错误
 - 没有账号与云端同步：数据在当前浏览器；跨设备通过分享链接或 JSON 备份迁移
-- 生成代码只做静态校验，没有后端执行沙盒或自动修复循环
 - 分享链接 gzip 后仍需数 KB 级 URL；版本存储占 localStorage（约 5MB 上限），未做自动压缩/清理
 - 未实现多人协作、素材上传、zip 导出
 
@@ -171,9 +203,9 @@ flowchart LR
 
 | 优先级 | 方向 | 判断依据 |
 | --- | --- | --- |
-| P0 | 服务端代理模型 + 流式输出（SSE），Key 留在服务端 | 让公开部署可安全开放给非技术评审，消除 CORS 与 Key 暴露；提升等待体验 |
+| P0 | 流式输出（SSE）与工具调用增量拼接 | 消除「首轮返回前像卡住」的体验；当前只有耗时计数 |
 | P0 | 用 IndexedDB 替换 localStorage 存项目/版本 | 解除 5MB 上限，支撑更多版本与产物 |
-| P1 | 产物冒烟验证 + 自动回修一轮：在 Worker/沙盒里执行生成应用并捕获运行时错误，回传模型修复 | 补上静态校验抓不到的问题，形成真正的「验证闭环」 |
+| P1 | 产物运行时冒烟验证：在 Worker/沙盒里执行生成应用并捕获运行时错误，作为工具结果回喂模型修复 | 现有校验闭环只覆盖静态检查，补上运行时问题 |
 | P1 | 上下文管理：大文件迭代时做差异摘要/裁剪，避免超出模型上下文 | 支持多轮迭代与更大的应用 |
 | P2 | 分享页元信息（模型 / 时间 / 版本）与二维码；可配置短链 | 提升传播体验 |
 | P2 | 提示词模板市场、多模型对比、导出可部署项目 zip | 平台化延展，当前 Demo 阶段收益有限 |
@@ -188,10 +220,10 @@ python3 -m http.server 8787
 # 打开 http://127.0.0.1:8787/
 ```
 
-或 `npm run serve`。打开后在设置里填入 OpenCode API Key 即可生成。
+或 `npm run serve`。默认服务端模式下打开即可生成（无需 API Key）；需要自带模型时在设置里切换 BYOK 并填入 OpenCode API Key。
 
 ```bash
-npm test   # Node 单元测试（目录、供应商预设、请求构造、产物校验/内联、无确定性生成器）
+npm test   # Node 单元测试（目录、供应商预设、Agent 工具循环、请求构造、产物校验/内联、无确定性生成器）
 ```
 
 浏览器 E2E（需要本机 Chrome，使用本地 mock 模型端点，不消耗真实额度）：
@@ -209,7 +241,7 @@ node tests/cdp.mjs
 ATOMS_SHOTS_DIR=docs node tests/cdp.mjs
 ```
 
-E2E 会真实启动无头 Chrome，逐项验证：首页、配置模型 → 生成 → 预览交互与持久化、携带当前文件迭代、代码/历史面板、分享链接/打开/Remix、刷新恢复、OpenCode 预设、语言/主题、移动端布局、模型失败不产版本、以及无 Key 时拦截并打开设置。
+E2E 会真实启动无头 Chrome，逐项验证：首页、BYOK 配置模型 → 生成 → 预览交互与持久化、携带当前文件迭代、代码/历史面板、分享链接/打开/Remix、刷新恢复、OpenCode 预设、语言/主题、移动端布局、模型失败不产版本、无 Key 拦截；以及服务端模式（设置切换、`preview_html` 预览与持久化、导出/分享、错误码、超长分享降级）与无控制台错误。
 
 ## 部署到 GitHub Pages
 
@@ -219,7 +251,7 @@ E2E 会真实启动无头 Chrome，逐项验证：首页、配置模型 → 生�
 2. 仓库 **Settings → Pages → Build and deployment** 选择 **GitHub Actions**（或 Deploy from a branch: `main` / `/(root)`）；
 3. 访问 `https://ezz-no.github.io/atoms-lab/`。
 
-所有资源使用相对路径、路由使用 hash，因此放在 `/<repo>/` 子路径下也能正常工作。无需环境变量、无需服务端；API Key 由每位访客在自己的浏览器里填写。
+所有资源使用相对路径、路由使用 hash，因此放在 `/<repo>/` 子路径下也能正常工作。无需环境变量；默认走 `https://api.roroll.fun/api/atoms` 匿名生成，BYOK 时 Key 由每位访客保存在自己的浏览器里。
 
 ## 目录结构
 
@@ -230,14 +262,15 @@ atoms-lab/
 ├── favicon.svg
 ├── js/
 │   ├── app.js                 # 状态管理、渲染、事件、运行编排、弹窗
-│   ├── llm.js                 # OpenCode / OpenAI 兼容调用与 JSON 解析 + 供应商预设
+│   ├── agent.js               # 最小多轮 Agent：工具定义、循环、校验回喂
+│   ├── llm.js                 # 服务端 atoms 任务提交/轮询 + BYOK OpenCode / OpenAI 兼容调用（tools / 超时 / 取消）
 │   ├── catalog.js             # 起始模板、通用编辑建议、产物校验与内联
 │   ├── store.js               # localStorage 持久化、版本、分享编解码
 │   └── util.js                # 通用工具（压缩、复制、下载等）
 ├── tests/
 │   ├── core.test.mjs          # Node 单元测试
 │   └── cdp.mjs                # 无头 Chrome E2E（CDP + mock 模型端点）
-├── docs/                      # README 截图
+├── docs/                      # README 截图 + agent.md（最小多轮 Agent 设计与做了/没做清单）
 ├── .github/workflows/pages.yml
 └── package.json
 ```

@@ -1,6 +1,7 @@
 import * as catalog from './catalog.js';
 import * as store from './store.js';
 import * as llm from './llm.js';
+import * as agent from './agent.js';
 import {
   uid, escapeHtml, sleep, formatRelative, formatDate, copyText, download, slugify,
 } from './util.js';
@@ -17,17 +18,17 @@ const I18N = {
     heroEyebrow: 'AI APP BUILDER · RUNS IN YOUR BROWSER',
     heroTitleA: 'Ideas in.',
     heroTitleB: 'Apps out.',
-    heroSub: 'Describe an app in plain language. An agent plans it, writes the code, shows a live preview and keeps iterating with you — no backend, no login. Connect your OpenCode model once and build real apps.',
+    heroSub: 'Describe an app in plain language. The Atoms server agent plans it, writes the code, shows a live preview and keeps iterating with you — no setup, no login, no API key required. Prefer your own model? Switch to BYOK in Settings.',
     homePromptPh: 'Describe the app you want to build…',
     startBtn: 'Build app',
     tplSection: 'START FROM A TEMPLATE',
     step1Title: 'Describe',
     step1Body: 'Say what you want in your own words — app type, features, style.',
     step2Title: 'Watch the agent',
-    step2Body: 'See the model call, generated files and validation checks happen live.',
+    step2Body: 'Watch each model round, tool call (write files, validate) and check happen live.',
     step3Title: 'Iterate & share',
     step3Body: 'Refine with follow-ups, roll back versions and share a link — all client-side.',
-    homeFoot: 'Static site · localStorage persistence · powered by OpenCode / OpenAI-compatible models',
+    homeFoot: 'Static site · localStorage persistence · default: Atoms server agent · optional: bring-your-own model key',
     tabChat: 'Chat',
     tabPreview: 'Preview',
     tabCode: 'Code',
@@ -44,6 +45,15 @@ const I18N = {
     goHome: 'Open Atoms Lab',
     providerNone: 'Model not configured',
     providerLLM: 'Model · {model}',
+    providerServer: 'Server · Atoms',
+    modeLabel: 'GENERATION MODE',
+    modeServer: 'Server (default, no API key)',
+    modeByok: 'Bring your own model key (BYOK)',
+    modeServerDesc: 'Anonymous Atoms server generation. Evaluators do not need an API key; the server-side agent builds, validates and returns a self-contained preview.',
+    modeByokDesc: 'Call an OpenAI-compatible model directly from this browser with your own API key.',
+    serverEndpointLabel: 'Server endpoint',
+    serverEndpointNote: 'No API key required. Keep the default endpoint or point it at a compatible Atoms server.',
+    stepToolServer: 'Server tool call',
     projectEmpty: 'Your apps will appear here.',
     untitled: 'Untitled app',
     agentName: 'ATOMS',
@@ -51,16 +61,25 @@ const I18N = {
     traceRunning: 'Agent is working…',
     steps: 'steps',
     stepPrepare: 'Prepare request',
-    stepModel: 'Call model',
+    stepModelRound: 'Call model · round {n}',
+    stepModelWaiting: '{model} · waiting {sec}s',
+    stepModelReply: '{model} · {calls} tool call(s)',
+    stepModelFinal: '{model} · final reply',
     stepWrite: 'Write {path}',
+    stepDelete: 'Delete {path}',
+    stepToolValidate: 'Run validate_app',
+    stepToolCall: 'Call tool {name}',
+    stepToolFailed: 'Tool returned an error',
     stepValidate: 'Validate & build preview',
+    cancel: 'Cancel',
+    cancelled: 'Generation cancelled — no version was created.',
     checksPassed: '{passed}/{total} checks passed',
-    modelNotConfiguredShort: 'Configure a model API key in Settings first',
-    modelNotConfigured: 'No model is configured yet. Open Settings → Generation engine, choose OpenCode or another OpenAI-compatible provider, and paste your API key. No code is generated until a real model responds.',
+    modelNotConfiguredShort: 'Configure a generation mode in Settings first',
+    modelNotConfigured: 'No generation mode is configured yet. Open Settings → Generation mode, enable the default Server mode (no API key needed), or choose Bring your own key and fill in a provider.',
     modelErrorTitle: 'The model call failed — no version was created.',
     settingsTitle: 'Settings',
-    settingsDesc: 'Atoms Lab generates every app through a real model. OpenCode is the default provider; any OpenAI-compatible endpoint works too. Your API key is sent directly from this browser to the endpoint you choose.',
-    engineLabel: 'GENERATION ENGINE',
+    settingsDesc: 'By default Atoms Lab generates apps through the Atoms server agent — no API key is needed. You can switch to a browser-side OpenAI-compatible model with your own API key below.',
+    engineLabel: 'MODEL PROVIDER (BYOK)',
     providerLabel: 'Provider',
     baseUrlLabel: 'Base URL',
     modelLabel: 'Model',
@@ -80,18 +99,21 @@ const I18N = {
     importInvalid: 'That file is not a valid Atoms Lab backup',
     importDone: 'Backup imported',
     aboutTitle: 'How Atoms Lab works',
-    aboutIntro: 'Atoms Lab is a fully client-side AI app builder. Everything below runs in your browser tab — no backend, no login, and it works when hosted as static files such as GitHub Pages.',
+    aboutIntro: 'Atoms Lab is a static AI app builder. By default it calls the Atoms server agent with no API key; you can also switch to a browser-side model in Settings. Projects, versions and previews stay in your browser.',
     aboutSteps: [
-      ['Configure a model', 'Choose OpenCode or any OpenAI-compatible endpoint in Settings and paste your API key. The key never leaves your browser except to that endpoint.'],
-      ['Generate', 'Your prompt plus any current files are sent to the model, which returns a complete multi-file app as JSON (index.html, styles.css, app.js). Nothing is produced by templates or hardcoded rules.'],
-      ['Validate', 'Returned files are checked for document structure, CSS brace balance, JavaScript syntax and external dependencies before preview.'],
-      ['Preview', 'The app runs in a sandboxed iframe. Generated apps keep their own data in localStorage, so state survives reloads and new versions.'],
-      ['Iterate, version & share', 'Every follow-up sends the full current files back to the model and creates a version you can switch back to. Share links encode the whole app into the URL fragment; export downloads a standalone HTML file.'],
+      ['Generation mode', 'Server mode is the default and needs no API key: requests go to the Atoms anonymous endpoint and the server-side agent returns the app files plus a self-contained preview. You can switch to BYOK and use any OpenAI-compatible endpoint instead.'],
+      ['Agent loop', 'Each turn sends the recent conversation plus the current workspace to the model with three tools: write_file, delete_file and validate_app. The model edits files through tool calls, runs validation, fixes failures and then replies with a summary — instead of returning one JSON blob.'],
+      ['Validate', 'Server runs report their own validation result; local BYOK runs validate HTML structure, CSS brace balance, JavaScript syntax and external dependencies before preview.'],
+      ['Preview', 'The app runs in a sandboxed iframe using the server self-contained preview_html when available (falling back to combined files). Generated apps keep their own data in localStorage, so state survives reloads and new versions.'],
+      ['Iterate, version & share', 'Follow-ups carry the last 12 text messages and the current files as context, so the agent modifies the existing app. Each completed turn creates an immutable version; share links encode the whole app into the URL fragment and export downloads a standalone HTML file.'],
     ],
-    aboutFooter: 'Persistence: localStorage · Sharing: URL-encoded payload · Generation: OpenCode / OpenAI-compatible model API.',
+    aboutFooter: 'Persistence: localStorage · Sharing: URL-encoded payload (degrades when oversized) · Generation: Atoms server agent / BYOK model API.',
     aboutClose: 'Got it',
     remixed: 'Remixed into your workspace',
     storageFull: 'Browser storage is full — export a backup and delete old projects.',
+    storageDegraded: 'Browser storage was full — older preview snapshots were trimmed; the current version is safe.',
+    shareDegraded: 'Shared without the inline runtime — the preview may be incomplete. Regenerate the app to restore the full preview.',
+    remixDegraded: 'Remixed without the inline runtime. Regenerate the app to restore the full preview.',
     exported: 'Exported standalone HTML',
     generationError: 'The model failed to generate an app. Check Settings for details.',
     validationWarning: 'Validation warnings: ',
@@ -108,17 +130,17 @@ const I18N = {
     heroEyebrow: 'AI 应用构建器 · 全程在浏览器完成',
     heroTitleA: '说出想法，',
     heroTitleB: '应用即刻成型。',
-    heroSub: '用自然语言描述你的应用，由真实大模型规划、编写代码、实时预览，并和你一起持续迭代——无需后端、无需登录。在设置里接入 OpenCode 模型即可开始。',
+    heroSub: '用自然语言描述你的应用，由 Atoms 服务端智能体规划、编写代码、实时预览，并和你一起持续迭代——无需配置、无需登录，评估者无需提供 API Key。也可以随时在设置里改用自带模型 Key。',
     homePromptPh: '描述你想做的应用，例如：一个支持标签和搜索的极简任务清单',
     startBtn: '开始生成',
     tplSection: '从模板开始',
     step1Title: '描述想法',
     step1Body: '用自己的话说明应用类型、需要的功能和喜欢的风格。',
     step2Title: '观看生成',
-    step2Body: '实时查看模型调用、生成的文件与校验过程。',
+    step2Body: '实时查看每一轮模型调用、工具执行（写文件、校验）与检查过程。',
     step3Title: '迭代与分享',
     step3Body: '继续对话修改、随时回退版本，还能用链接分享——全部在浏览器完成。',
-    homeFoot: '纯静态站点 · localStorage 持久化 · 由 OpenCode / OpenAI 兼容模型驱动',
+    homeFoot: '纯静态站点 · localStorage 持久化 · 默认走 Atoms 服务端智能体 · 可选自带模型 Key',
     tabChat: '对话',
     tabPreview: '预览',
     tabCode: '代码',
@@ -135,6 +157,15 @@ const I18N = {
     goHome: '打开 Atoms Lab',
     providerNone: '未配置模型',
     providerLLM: '模型 · {model}',
+    providerServer: '服务端 · Atoms',
+    modeLabel: '生成方式',
+    modeServer: '服务端（默认，无需 Key）',
+    modeByok: '自带模型 Key（BYOK）',
+    modeServerDesc: '走 Atoms 服务端匿名接口生成，评估者无需提供 API Key。服务端智能体负责生成、校验并返回自包含预览。',
+    modeByokDesc: '使用你自己的 API Key，从浏览器直连 OpenAI 兼容模型。',
+    serverEndpointLabel: '服务端地址',
+    serverEndpointNote: '无需 API Key。保持默认地址，或填写兼容的 Atoms 服务端地址。',
+    stepToolServer: '服务端工具调用',
     projectEmpty: '你的应用会出现在这里。',
     untitled: '未命名应用',
     agentName: 'ATOMS',
@@ -142,16 +173,25 @@ const I18N = {
     traceRunning: '智能体正在工作…',
     steps: '步',
     stepPrepare: '准备请求',
-    stepModel: '调用模型',
+    stepModelRound: '调用模型 · 第 {n} 轮',
+    stepModelWaiting: '{model} · 等待响应 {sec}s',
+    stepModelReply: '{model} · 返回 {calls} 个工具调用',
+    stepModelFinal: '{model} · 最终回复',
     stepWrite: '写入 {path}',
+    stepDelete: '删除 {path}',
+    stepToolValidate: '运行校验 validate_app',
+    stepToolCall: '调用工具 {name}',
+    stepToolFailed: '工具返回错误',
     stepValidate: '校验代码并构建预览',
+    cancel: '取消',
+    cancelled: '已取消本次生成，未创建新版本。',
     checksPassed: '通过 {passed}/{total} 项检查',
-    modelNotConfiguredShort: '请先在设置里配置模型 API Key',
-    modelNotConfigured: '还没有配置模型。请打开「设置 → 生成引擎」，选择 OpenCode 或其他 OpenAI 兼容服务商，并填入 API Key。只有真实模型返回后才会生成应用，没有本地假生成。',
+    modelNotConfiguredShort: '请先在设置里配置生成方式',
+    modelNotConfigured: '还没有可用的生成方式。请打开「设置 → 生成方式」，启用默认的服务端模式（无需 Key），或选择自带模型 Key 并填写配置。',
     modelErrorTitle: '模型调用失败，未生成新版本。',
     settingsTitle: '设置',
-    settingsDesc: 'Atoms Lab 的每个应用都由真实大模型生成。默认服务商为 OpenCode，也支持任意 OpenAI 兼容接口；API Key 仅从当前浏览器直连你配置的端点。',
-    engineLabel: '生成引擎',
+    settingsDesc: 'Atoms Lab 默认通过 Atoms 服务端匿名接口生成应用——无需 API Key。你也可以在下方切换为「自带模型 Key」，由当前浏览器直连 OpenAI 兼容接口。',
+    engineLabel: '模型服务商（BYOK）',
     providerLabel: '服务商',
     baseUrlLabel: '接口地址 Base URL',
     modelLabel: '模型 Model',
@@ -171,18 +211,21 @@ const I18N = {
     importInvalid: '该文件不是有效的 Atoms Lab 备份',
     importDone: '备份已导入',
     aboutTitle: 'Atoms Lab 如何工作',
-    aboutIntro: 'Atoms Lab 是一个完全运行在浏览器里的 AI 应用构建器。下面每一步都发生在你的浏览器标签页内——没有后端、无需登录，作为静态站点（如 GitHub Pages）托管即可使用。',
+    aboutIntro: 'Atoms Lab 是一个静态 AI 应用构建器。默认调用 Atoms 服务端匿名接口，无需 API Key；也可以在设置里切换为浏览器直连的自带模型。项目、版本与预览都保存在浏览器中。',
     aboutSteps: [
-      ['配置模型', '在「设置 → 生成引擎」中选择 OpenCode 或其他 OpenAI 兼容接口，填入 API Key。密钥只保存在本地，除目标接口外不会发往别处。'],
-      ['真实生成', '把你的描述（迭代时还包括当前全部文件）发给模型，由模型返回完整的多文件应用 JSON（index.html / styles.css / app.js）。没有任何模板拼装或硬编码生成。'],
-      ['代码校验', '预览前检查文档结构、CSS 花括号配对、JavaScript 语法以及是否依赖外部网络。'],
-      ['实时预览', '应用运行在沙盒 iframe 中；生成的应用会把自身数据保存到 localStorage，刷新或切换版本后仍然保留。'],
-      ['迭代、版本与分享', '每次追问都会把当前文件回传给模型并生成新版本，可随时回退。分享链接会把整个应用编码进 URL；导出可下载单文件 HTML。'],
+      ['生成方式', '默认的服务端模式无需 API Key：请求发往 Atoms 匿名接口，由服务端智能体返回应用文件与自包含预览。也可以在设置里切换为自带模型 Key，直连任意 OpenAI 兼容接口。'],
+      ['智能体循环', '每轮把最近对话与当前工作区发给模型，并提供三个工具：write_file、delete_file、validate_app。模型通过工具调用改文件、跑校验、修失败项，最后用文字总结——不再一次性返回整份 JSON。'],
+      ['代码校验', '服务端模式直接使用服务端返回的校验结果；本地 BYOK 模式在预览前检查文档结构、CSS 花括号配对、JavaScript 语法以及外部网络依赖。'],
+      ['实时预览', '应用运行在沙盒 iframe 中；优先使用服务端返回的 preview_html 自包含预览（没有时回退到合并文件）。生成的应用会把自身数据保存到 localStorage，刷新或切换版本后仍然保留。'],
+      ['迭代、版本与分享', '追问会带上最近 12 条文字对话与当前文件，让智能体在现有应用上修改。每轮成功生成都会保存为不可变版本；分享链接会把整个应用编码进 URL，导出可下载单文件 HTML。'],
     ],
-    aboutFooter: '持久化：localStorage · 分享：URL 编码载荷 · 生成：OpenCode / OpenAI 兼容模型接口。',
+    aboutFooter: '持久化：localStorage · 分享：URL 编码载荷（超限自动降级） · 生成：Atoms 服务端智能体 / 自带模型 Key。',
     aboutClose: '知道了',
     remixed: '已复刻到你的工作区',
     storageFull: '浏览器存储空间已满——请导出备份并删除旧项目。',
+    storageDegraded: '浏览器存储空间已满，已清理旧版本的预览快照，当前版本已保留。',
+    shareDegraded: '分享内容未包含内联运行时，预览可能不完整；重新生成应用可恢复完整预览。',
+    remixDegraded: '已复刻，但未包含内联运行时；重新生成应用可恢复完整预览。',
     exported: '已导出单文件 HTML',
     generationError: '模型生成失败，请到设置中检查配置与错误信息。',
     validationWarning: '校验存在告警：',
@@ -200,6 +243,7 @@ const state = {
   activeFile: 'index.html',
   previewKey: null,
   runs: new Map(),
+  cancels: new Map(),
   share: null,
   mobileView: 'chat',
 };
@@ -228,9 +272,43 @@ function currentProject() {
 }
 
 function persist() {
-  const ok = store.saveDB(state.db);
-  if (!ok) showToast(t('storageFull'));
-  return ok;
+  const res = store.saveDBWithReport ? store.saveDBWithReport(state.db) : { ok: store.saveDB(state.db), degraded: false };
+  if (!res.ok) {
+    showToast(t('storageFull'));
+    return false;
+  }
+  if (res.degraded) showToast(t('storageDegraded'));
+  return true;
+}
+
+function serverModeOn(settings) {
+  const cfg = (settings || state.settings || {}).server;
+  return !!(cfg && cfg.enabled !== false);
+}
+
+function serverBaseUrl(settings) {
+  const cfg = (settings || state.settings || {}).server;
+  const url = cfg && typeof cfg.baseUrl === 'string' ? cfg.baseUrl.trim() : '';
+  return url || llm.ATOMS_SERVER_BASE;
+}
+
+function serverReady(settings) {
+  const cfg = (settings || state.settings || {}).server;
+  return !!(cfg && cfg.enabled !== false && typeof cfg.baseUrl === 'string' && cfg.baseUrl.trim());
+}
+
+function generationMode(settings) {
+  return serverModeOn(settings) ? 'server' : 'byok';
+}
+
+function errorText(err) {
+  if (err && err.name === 'AtomsServerError') {
+    return llm.atomsErrorMessage(err.code, err.detail) || String(err.message || err);
+  }
+  if (err && err.code && llm.atomsErrorMessage(err.code, '').indexOf('生成服务请求失败') !== 0) {
+    return llm.atomsErrorMessage(err.code, err.detail || '');
+  }
+  return String((err && err.message) || err);
 }
 
 let toastTimer = null;
@@ -263,9 +341,19 @@ function applyStaticI18n() {
 }
 
 function renderProvider() {
-  const configured = llm.llmConfigured(state.settings);
   const label = $('#provider-label');
   const dot = $('#provider-dot');
+  if (serverModeOn()) {
+    if (serverReady()) {
+      label.textContent = t('providerServer');
+      dot.className = 'status-dot llm';
+    } else {
+      label.textContent = t('providerNone');
+      dot.className = 'status-dot warn';
+    }
+    return;
+  }
+  const configured = llm.llmConfigured(state.settings);
   if (configured) {
     label.textContent = t('providerLLM', { model: state.settings.llm.model });
     dot.className = 'status-dot llm';
@@ -393,7 +481,11 @@ function routeFromHash() {
 }
 
 function ensureModelReady() {
-  if (llm.llmConfigured(state.settings)) return true;
+  if (serverModeOn()) {
+    if (serverReady()) return true;
+  } else if (llm.llmConfigured(state.settings)) {
+    return true;
+  }
   showToast(t('modelNotConfiguredShort'));
   openSettingsModal();
   return false;
@@ -429,12 +521,27 @@ function updateRunUi(project) {
   }
 }
 
+function ensureProjectHistory(project) {
+  if (Array.isArray(project.history)) return project.history;
+  const hist = [];
+  for (const m of project.messages || []) {
+    if (!m) continue;
+    if (m.role === 'user') hist.push({ role: 'user', content: m.content });
+    else if (m.role === 'agent' && !(m.meta && m.meta.error)) hist.push({ role: 'assistant', content: m.content });
+  }
+  project.history = hist;
+  return hist;
+}
+
 async function runGeneration(project, prompt, opts) {
   if (state.runs.has(project.id)) return;
   if (!ensureModelReady()) return;
   const mode = opts.mode;
+  const useServer = serverModeOn();
+  const modelName = useServer ? 'atoms-server' : state.settings.llm.model;
   const prevVersion = store.activeVersion(project);
   const appLang = mode === 'update' && project.lang ? project.lang : catalog.languageFromPrompt(prompt);
+  const priorHistory = ensureProjectHistory(project).slice();
 
   store.addMessage(project, 'user', prompt, null);
   project.updatedAt = Date.now();
@@ -442,6 +549,8 @@ async function runGeneration(project, prompt, opts) {
 
   const run = { projectId: project.id, steps: [], startedAt: Date.now() };
   state.runs.set(project.id, run);
+  const controller = new AbortController();
+  state.cancels.set(project.id, controller);
   renderSidebar();
   updateRunUi(project);
 
@@ -451,47 +560,119 @@ async function runGeneration(project, prompt, opts) {
     return s;
   };
   const stepPrepare = addStep('prepare', t('stepPrepare'));
-  const stepModel = addStep('model', t('stepModel'));
   const stepValidate = addStep('validate', t('stepValidate'));
+  const insertBeforeValidate = (step) => {
+    const idx = run.steps.indexOf(stepValidate);
+    if (idx === -1) run.steps.push(step);
+    else run.steps.splice(idx, 0, step);
+  };
+
+  let timer = null;
+  let activeModelStep = null;
+  let activeStarted = 0;
+  const toolStepByCall = new Map();
+
+  const toolLabel = (ev) => {
+    const path = ev.args && ev.args.path ? ev.args.path : '';
+    if (ev.name === 'write_file') return t('stepWrite', { path: path || 'file' });
+    if (ev.name === 'delete_file') return t('stepDelete', { path: path || 'file' });
+    if (ev.name === 'validate_app') return t('stepToolValidate');
+    if (ev.name === 'server_tool') return t('stepToolServer');
+    return t('stepToolCall', { name: ev.name || 'tool' });
+  };
+
+  const onEvent = (ev) => {
+    if (ev.type === 'model-start') {
+      const st = {
+        id: 'model-' + ev.round,
+        label: t('stepModelRound', { n: ev.round }),
+        detail: t('stepModelWaiting', { model: ev.model || modelName, sec: 0 }),
+        status: 'running',
+      };
+      insertBeforeValidate(st);
+      activeModelStep = st;
+      activeStarted = Date.now();
+      updateRunUi(project);
+      return;
+    }
+    if (ev.type === 'model-end') {
+      if (activeModelStep) {
+        activeModelStep.status = 'done';
+        activeModelStep.detail = ev.toolCalls > 0
+          ? t('stepModelReply', { model: ev.model || modelName, calls: ev.toolCalls })
+          : t('stepModelFinal', { model: ev.model || modelName });
+        activeModelStep = null;
+      }
+      updateRunUi(project);
+      return;
+    }
+    if (ev.type === 'tool-start') {
+      const key = ev.id || (ev.round + ':' + ev.name);
+      const st = { id: 'tool-' + key, label: toolLabel(ev), detail: '', status: 'running' };
+      toolStepByCall.set(key, st);
+      insertBeforeValidate(st);
+      updateRunUi(project);
+      return;
+    }
+    if (ev.type === 'tool-end') {
+      const key = ev.id || (ev.round + ':' + ev.name);
+      const st = toolStepByCall.get(key);
+      if (!st) return;
+      toolStepByCall.delete(key);
+      const r = ev.result || {};
+      if (ev.name === 'write_file') {
+        st.status = r.ok ? 'done' : 'error';
+        st.detail = r.ok
+          ? `${r.lines} ${state.uiLang === 'zh' ? '行' : 'lines'} · ${(r.bytes / 1024).toFixed(1)} KB`
+          : String(r.error || t('stepToolFailed'));
+      } else if (ev.name === 'delete_file') {
+        st.status = r.ok ? 'done' : 'error';
+        st.detail = r.ok ? '' : String(r.error || t('stepToolFailed'));
+      } else if (ev.name === 'validate_app') {
+        st.status = 'done';
+        const failed = (r.failed || []).map((f) => f.id).join(', ');
+        st.detail = t('checksPassed', { passed: r.passed || 0, total: r.total || 0 }) + (failed ? ' · ' + failed : '');
+      } else {
+        st.status = r.ok ? 'done' : 'error';
+        st.detail = r.ok ? '' : String(r.error || t('stepToolFailed'));
+      }
+      updateRunUi(project);
+    }
+  };
 
   try {
     stepPrepare.status = 'running';
     updateRunUi(project);
     await sleep(120);
-    stepPrepare.detail = prevVersion
-      ? `${prevVersion.files.length} files · v${prevVersion.idx} sent as context`
-      : `new app · ${appLang === 'zh' ? 'Chinese' : 'English'}`;
+    stepPrepare.detail = (useServer ? 'server · ' : '') + (prevVersion
+      ? `${prevVersion.files.length} files · v${prevVersion.idx} · ${priorHistory.length} history msgs`
+      : `new app · ${appLang === 'zh' ? 'Chinese' : 'English'}`);
     stepPrepare.status = 'done';
-
-    stepModel.status = 'running';
-    stepModel.detail = `${state.settings.llm.model} · ${state.settings.llm.baseUrl}`;
     updateRunUi(project);
-    const res = await llm.callLLM({
+
+    timer = setInterval(() => {
+      if (!activeModelStep || activeModelStep.status !== 'running') return;
+      const sec = Math.floor((Date.now() - activeStarted) / 1000);
+      activeModelStep.detail = t('stepModelWaiting', { model: modelName, sec });
+      updateRunUi(project);
+    }, 1000);
+
+    const runArgs = {
       settings: state.settings,
       prompt,
-      prevFiles: prevVersion ? prevVersion.files : null,
-      prevSummary: prevVersion ? prevVersion.summary : '',
+      files: prevVersion ? prevVersion.files : [],
+      history: priorHistory,
       lang: appLang,
-    });
-    stepModel.detail = `${state.settings.llm.model} · ${res.files.length} files`;
-    stepModel.status = 'done';
-    updateRunUi(project);
+      signal: controller.signal,
+      onEvent,
+    };
+    const res = useServer
+      ? await agent.runServerAgent(runArgs)
+      : await agent.runAgent(runArgs);
 
-    for (const f of res.files) {
-      const st = {
-        id: 'file-' + f.path,
-        label: t('stepWrite', { path: f.path }),
-        detail: `${f.content.split('\n').length} ${state.uiLang === 'zh' ? '行' : 'lines'} · ${(new Blob([f.content]).size / 1024).toFixed(1)} KB`,
-        status: 'running',
-      };
-      run.steps.splice(run.steps.indexOf(stepValidate), 0, st);
-      updateRunUi(project);
-      await sleep(70);
-      st.status = 'done';
-      updateRunUi(project);
-    }
-
-    const validation = catalog.validateFiles(res.files);
+    const validation = (res.validation && typeof res.validation === 'object' && Array.isArray(res.validation.checks))
+      ? res.validation
+      : catalog.validateFiles(res.files, { previewHtml: res.previewHtml });
     stepValidate.status = 'running';
     updateRunUi(project);
     await sleep(140);
@@ -506,31 +687,42 @@ async function runGeneration(project, prompt, opts) {
     if (failed) {
       summary += '\n' + pickLang(t('validationWarning') + failed, t('validationWarning') + failed, appLang);
     }
+    const title = (prevVersion && prevVersion.spec && prevVersion.spec.title) || project.title || prompt.trim().slice(0, 28);
+    const plan = run.steps.map((s) => s.label).slice(0, 12);
+    const versionModel = useServer ? ((res.meta && res.meta.model) || modelName) : state.settings.llm.model;
+    const versionMeta = res.meta && typeof res.meta === 'object'
+      ? Object.assign({}, res.meta, res.durationMs ? { duration_ms: res.meta.duration_ms || res.durationMs } : {})
+      : (res.durationMs ? { duration_ms: res.durationMs } : null);
     const version = store.appendVersion(project, {
       prompt,
       summary,
-      plan: res.plan,
+      plan,
       files: res.files,
+      previewHtml: res.previewHtml || '',
+      validation,
+      meta: versionMeta,
       spec: {
-        title: res.name || '',
+        title,
         lang: appLang,
-        provider: state.settings.llm.provider,
-        color: state.settings.llm.provider === 'opencode' ? '#e2542c' : '#2563eb',
+        provider: useServer ? 'atoms-server' : state.settings.llm.provider,
+        color: (useServer || state.settings.llm.provider === 'opencode') ? '#e2542c' : '#2563eb',
       },
       source: 'llm',
-      model: state.settings.llm.model,
+      model: versionModel,
     });
-    if (!version.spec || !version.spec.title) project.title = prompt.trim().slice(0, 28);
+    if (!project.title) project.title = title;
+    project.history = res.history.slice(-60);
 
     store.addMessage(project, 'agent', summary, {
       versionId: version.id,
       idx: version.idx,
       steps: run.steps.map((s) => ({ label: s.label, detail: s.detail, status: s.status })),
-      plan: res.plan,
+      plan,
       source: 'llm',
-      model: state.settings.llm.model,
+      model: versionModel,
     });
     state.runs.delete(project.id);
+    state.cancels.delete(project.id);
     persist();
     if (state.currentId === project.id) {
       state.tab = 'preview';
@@ -544,17 +736,30 @@ async function runGeneration(project, prompt, opts) {
       renderProvider();
     }
   } catch (err) {
-    stepModel.status = 'error';
-    stepModel.detail = String((err && err.message) || err);
+    const aborted = err && err.name === 'AbortError';
+    const message = aborted ? t('cancelled') : errorText(err);
+    const runningStep = run.steps.find((s) => s.status === 'running');
+    if (runningStep) {
+      runningStep.status = 'error';
+      runningStep.detail = message;
+    } else {
+      const errStep = addStep('error', t('stepToolFailed'));
+      errStep.status = 'error';
+      errStep.detail = message;
+    }
     state.runs.delete(project.id);
-    store.addMessage(project, 'agent', t('modelErrorTitle') + '\n' + stepModel.detail, {
+    state.cancels.delete(project.id);
+    store.addMessage(project, 'agent', aborted ? message : t('modelErrorTitle') + '\n' + message, {
       error: true,
       steps: run.steps.map((s) => ({ label: s.label, detail: s.detail, status: s.status })),
     });
     persist();
     if (state.currentId === project.id) renderWorkspace();
     renderSidebar();
-    showToast(t('generationError'));
+    showToast(aborted ? t('cancelled') : t('generationError'));
+  } finally {
+    if (timer) clearInterval(timer);
+    state.cancels.delete(project.id);
   }
 }
 
@@ -627,6 +832,7 @@ function renderRunBlock(run) {
       <div class="trace" style="margin-top:0">
         <div style="padding:8px 12px;font-size:11.5px;font-weight:600;color:var(--ink-2);display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--line)">
           <span class="trace-summary-dot running"></span>${escapeHtml(t('traceRunning'))}
+          <button type="button" class="trace-cancel" data-cancel-run="${escapeHtml(run.projectId)}">${escapeHtml(t('cancel'))}</button>
         </div>
         <div class="trace-steps">${stepsHtml(run.steps)}</div>
       </div>
@@ -692,7 +898,7 @@ function renderPreview(project, version) {
   if (state.previewKey !== version.id) {
     state.previewKey = version.id;
     try {
-      frame.srcdoc = catalog.combineFiles(version.files);
+      frame.srcdoc = catalog.previewHtmlFor(version);
     } catch (err) {
       frame.srcdoc = '<!doctype html><html><body style="font-family:sans-serif;padding:24px">Preview failed to build.</body></html>';
     }
@@ -890,7 +1096,7 @@ function openAboutModal() {
     </div>
     <p class="modal-desc">${escapeHtml(t('aboutIntro'))}</p>
     <div class="about-diagram">
-      <span>Prompt</span><em>→</em><span>Model</span><em>→</em><span>Files</span><em>→</em><span>Validate</span><em>→</em><span>Preview</span><em>→</em><span>Version</span><em>→</em><span>Share</span>
+      <span>Prompt</span><em>→</em><span>Model</span><em>⇄</em><span>Tools</span><em>→</em><span>Workspace</span><em>→</em><span>Validate</span><em>→</em><span>Preview</span><em>→</em><span>Version</span><em>→</em><span>Share</span>
     </div>
     <ol class="about-list">
       ${steps.map((s) => `<li><b>${escapeHtml(s[0])}</b> — ${escapeHtml(s[1])}</li>`).join('')}
@@ -912,6 +1118,8 @@ function guessProvider(baseUrl) {
 
 function openSettingsModal() {
   const cfg = state.settings.llm || {};
+  const serverBase = serverBaseUrl();
+  const mode = serverModeOn() ? 'server' : 'byok';
   const provider = cfg.provider || (cfg.apiKey ? guessProvider(cfg.baseUrl) : 'opencode');
   const options = Object.keys(llm.PROVIDERS).map((id) => {
     const p = llm.PROVIDERS[id];
@@ -924,23 +1132,38 @@ function openSettingsModal() {
       <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
     </div>
     <p class="modal-desc">${escapeHtml(t('settingsDesc'))}</p>
-    <div class="modal-label">${escapeHtml(t('engineLabel'))}</div>
-    <label class="field">${escapeHtml(t('providerLabel'))}
-      <select id="set-provider" class="input">${options}</select>
+    <label class="field">${escapeHtml(t('modeLabel'))}
+      <select id="set-mode" class="input">
+        <option value="server"${mode === 'server' ? ' selected' : ''}>${escapeHtml(t('modeServer'))}</option>
+        <option value="byok"${mode === 'byok' ? ' selected' : ''}>${escapeHtml(t('modeByok'))}</option>
+      </select>
     </label>
-    <div class="settings-grid">
-      <label class="field">${escapeHtml(t('baseUrlLabel'))}
-        <input id="set-base" class="input" placeholder="https://api.roroll.fun/opencode" value="${escapeHtml(cfg.baseUrl || '')}" autocomplete="off">
+    <p class="modal-desc mode-desc" id="set-mode-desc"></p>
+    <div id="server-fields" class="mode-panel"${mode === 'server' ? '' : ' hidden'}>
+      <label class="field">${escapeHtml(t('serverEndpointLabel'))}
+        <input id="set-server-base" class="input" placeholder="${escapeHtml(llm.ATOMS_SERVER_BASE)}" value="${escapeHtml(serverBase)}" autocomplete="off">
       </label>
-      <label class="field">${escapeHtml(t('modelLabel'))}
-        <input id="set-model" class="input" list="model-presets" placeholder="deepseek-v4.1-flash" value="${escapeHtml(cfg.model || '')}" autocomplete="off">
-        <datalist id="model-presets"></datalist>
-      </label>
+      <span class="key-note">${escapeHtml(t('serverEndpointNote'))}</span>
     </div>
-    <label class="field">${escapeHtml(t('apiKeyLabel'))}
-      <input id="set-key" class="input" type="password" placeholder="${escapeHtml(t('apiKeyPh'))}" value="${escapeHtml(cfg.apiKey || '')}" autocomplete="off">
-    </label>
-    <span class="key-note">${escapeHtml(t('keyNote'))}</span>
+    <div id="byok-fields" class="mode-panel"${mode === 'byok' ? '' : ' hidden'}>
+      <div class="modal-label">${escapeHtml(t('engineLabel'))}</div>
+      <label class="field">${escapeHtml(t('providerLabel'))}
+        <select id="set-provider" class="input">${options}</select>
+      </label>
+      <div class="settings-grid">
+        <label class="field">${escapeHtml(t('baseUrlLabel'))}
+          <input id="set-base" class="input" placeholder="https://api.roroll.fun/opencode" value="${escapeHtml(cfg.baseUrl || '')}" autocomplete="off">
+        </label>
+        <label class="field">${escapeHtml(t('modelLabel'))}
+          <input id="set-model" class="input" list="model-presets" placeholder="deepseek-v4.1-flash" value="${escapeHtml(cfg.model || '')}" autocomplete="off">
+          <datalist id="model-presets"></datalist>
+        </label>
+      </div>
+      <label class="field">${escapeHtml(t('apiKeyLabel'))}
+        <input id="set-key" class="input" type="password" placeholder="${escapeHtml(t('apiKeyPh'))}" value="${escapeHtml(cfg.apiKey || '')}" autocomplete="off">
+      </label>
+      <span class="key-note">${escapeHtml(t('keyNote'))}</span>
+    </div>
     <div class="modal-actions">
       <button type="button" id="set-clear" class="btn ghost">${escapeHtml(t('clearKey'))}</button>
       <button type="button" id="set-save" class="btn primary">${escapeHtml(t('save'))}</button>
@@ -956,12 +1179,23 @@ function openSettingsModal() {
   `;
   openModal(html);
 
+  const modeSel = $('#set-mode');
+  const modeDesc = $('#set-mode-desc');
+  const serverFields = $('#server-fields');
+  const byokFields = $('#byok-fields');
+  const serverBaseEl = $('#set-server-base');
   const providerSel = $('#set-provider');
   const baseEl = $('#set-base');
   const modelEl = $('#set-model');
   const keyEl = $('#set-key');
   const datalist = $('#model-presets');
 
+  function applyMode(m) {
+    const isServer = m !== 'byok';
+    if (serverFields) serverFields.hidden = !isServer;
+    if (byokFields) byokFields.hidden = isServer;
+    if (modeDesc) modeDesc.textContent = isServer ? t('modeServerDesc') : t('modeByokDesc');
+  }
   function applyProvider(p, resetFields) {
     const preset = llm.PROVIDERS[p] || llm.PROVIDERS.custom;
     datalist.innerHTML = preset.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
@@ -971,10 +1205,17 @@ function openSettingsModal() {
       modelEl.value = preset.model;
     }
   }
+  applyMode(mode);
   applyProvider(provider, false);
+  if (modeSel) modeSel.addEventListener('change', () => applyMode(modeSel.value));
   providerSel.addEventListener('change', () => applyProvider(providerSel.value, true));
   $('#set-clear').addEventListener('click', () => { keyEl.value = ''; });
   $('#set-save').addEventListener('click', () => {
+    const nextMode = modeSel ? modeSel.value : mode;
+    state.settings.server = {
+      enabled: nextMode !== 'byok',
+      baseUrl: serverBaseEl ? (serverBaseEl.value.trim() || llm.ATOMS_SERVER_BASE) : serverBase,
+    };
     state.settings.llm = {
       provider: providerSel.value,
       baseUrl: baseEl.value.trim(),
@@ -1089,14 +1330,21 @@ async function openSharePayload(payload) {
   $('#share-frame').hidden = true;
   $('#share-error').hidden = true;
   $('#share-remix-btn').hidden = true;
+  const degradedInitial = $('#share-degraded');
+  if (degradedInitial) { degradedInitial.hidden = true; degradedInitial.textContent = ''; }
   $('#share-title').textContent = 'Shared app';
   try {
     const data = await store.decodeShare(payload);
     state.share = { data };
     $('#share-title').textContent = data.title || t('untitled');
-    $('#share-frame').srcdoc = catalog.combineFiles(data.files);
+    $('#share-frame').srcdoc = catalog.previewHtmlFor(data);
     $('#share-frame').hidden = false;
     $('#share-remix-btn').hidden = false;
+    const degradedEl = $('#share-degraded');
+    if (degradedEl) {
+      degradedEl.hidden = !data.preview_degraded;
+      degradedEl.textContent = data.preview_degraded ? t('shareDegraded') : '';
+    }
   } catch (err) {
     state.share = { error: true };
     $('#share-error').hidden = false;
@@ -1113,16 +1361,20 @@ function remixCurrentShare() {
   const project = store.createProject(data.title || 'Remixed app', lang);
   const spec = data.spec && typeof data.spec === 'object' ? Object.assign({}, data.spec) : { title: data.title || '', lang };
   spec.title = data.title || spec.title;
+  const remixSummary = (data.summary || pickLang('已从分享链接复刻该应用。', 'Remixed from a shared link.', lang))
+    + (data.preview_degraded ? '\n' + t('remixDegraded') : '');
   const version = store.appendVersion(project, {
     prompt: data.title || '',
-    summary: data.summary || '',
+    summary: remixSummary,
     plan: [],
     files: data.files,
+    previewHtml: data.previewHtml || '',
+    validation: data.validation || null,
     spec,
     source: 'remix',
     model: 'Shared app',
   });
-  store.addMessage(project, 'agent', data.summary || pickLang('已从分享链接复刻该应用。', 'Remixed from a shared link.', lang), {
+  store.addMessage(project, 'agent', remixSummary, {
     versionId: version.id, idx: 1, steps: [], plan: [], source: 'remix', model: 'Shared app',
   });
   project.title = spec.title;
@@ -1219,6 +1471,16 @@ function bindEvents() {
     homeInput.focus();
   });
 
+  const messagesEl = $('#messages');
+  if (messagesEl) {
+    messagesEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cancel-run]');
+      if (!btn) return;
+      const ctrl = state.cancels.get(btn.getAttribute('data-cancel-run'));
+      if (ctrl) ctrl.abort();
+    });
+  }
+
   const composer = $('#composer-input');
   const sendBtn = $('#send-btn');
   function submitChat() {
@@ -1285,7 +1547,7 @@ function bindEvents() {
     const project = currentProject();
     const version = project && store.activeVersion(project);
     if (!version) return;
-    const blob = new Blob([catalog.combineFiles(version.files)], { type: 'text/html;charset=utf-8' });
+    const blob = new Blob([catalog.previewHtmlFor(version)], { type: 'text/html;charset=utf-8' });
     window.open(URL.createObjectURL(blob), '_blank', 'noopener');
   });
 
@@ -1329,7 +1591,7 @@ function bindEvents() {
     const project = currentProject();
     const version = project && store.activeVersion(project);
     if (!version) return;
-    download(slugify(project.title || 'app') + '.html', catalog.combineFiles(version.files), 'text/html;charset=utf-8');
+    download(slugify(project.title || 'app') + '.html', store.exportStandaloneHtml(version), 'text/html;charset=utf-8');
     showToast(t('exported'));
   });
 
