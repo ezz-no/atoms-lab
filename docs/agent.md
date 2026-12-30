@@ -84,7 +84,7 @@ Agent 事件 (`model-start / model-end / tool-start / tool-end`) 直接投影为
 - **并行工具执行**：同一轮多个 `tool_calls` 串行执行，没有并发与依赖调度。
 - **网络重试**：单次请求失败（超时 / 5xx / 限流）直接失败，不自动重试或退避。
 - **非 tool-calling 模型降级**：不支持 `tools` 的模型会直接错或返回非预期文本，没有旧 JSON 协议的兼容分支。
-- **运行时验证闭环**：没有在沙盒里真正执行生成应用并捕获运行时报错；`validateFiles` 仍是静态检查。
+- **BYOK 本地运行态隔离**：BYOK 模式产物在本地以同源 `srcdoc` 预览；默认服务端模式的每应用独立容器执行沙箱见 [root-interview-submission.md](../root-interview-submission.md) §2.5。
 - **持久化与协作**：工作区只存 `localStorage`（约 5MB），没有 IndexedDB、云端同步、多人会话或跨会话长期记忆。
 - **计划 / 子 Agent / 检索**：没有独立 plan 工具、子任务拆分、长期记忆或 RAG。
 - **提示注入防护**：system 里直接塞入已有文件内容，未做不可信内容的清洗或隔离。

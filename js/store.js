@@ -182,6 +182,8 @@ export function appendVersion(project, payload) {
     source: payload.source || 'forge',
     model: payload.model || '',
     previewHtml: typeof payload.previewHtml === 'string' ? payload.previewHtml : '',
+    runtimeUrl: typeof payload.runtimeUrl === 'string' ? payload.runtimeUrl : '',
+    runtimeId: typeof payload.runtimeId === 'string' ? payload.runtimeId : '',
     validation: payload.validation && typeof payload.validation === 'object' ? payload.validation : null,
     meta: payload.meta && typeof payload.meta === 'object' ? payload.meta : null,
     createdAt: Date.now(),
@@ -232,6 +234,12 @@ export async function encodeShare(project, version) {
   if (version.validation && typeof version.validation === 'object') {
     basePayload.validation = version.validation;
   }
+  if (typeof version.runtimeUrl === 'string' && version.runtimeUrl) {
+    basePayload.runtimeUrl = version.runtimeUrl;
+  }
+  if (typeof version.runtimeId === 'string' && version.runtimeId) {
+    basePayload.runtimeId = version.runtimeId;
+  }
   const hasPreview = typeof version.previewHtml === 'string' && version.previewHtml.length > 0;
   if (hasPreview) basePayload.previewHtml = version.previewHtml;
   let encoded = await compressText(JSON.stringify(basePayload));
@@ -245,6 +253,8 @@ export async function encodeShare(project, version) {
       preview_degraded: true,
     };
     if (basePayload.validation) degraded.validation = basePayload.validation;
+    if (basePayload.runtimeUrl) degraded.runtimeUrl = basePayload.runtimeUrl;
+    if (basePayload.runtimeId) degraded.runtimeId = basePayload.runtimeId;
     encoded = await compressText(JSON.stringify(degraded));
   }
   return encoded;

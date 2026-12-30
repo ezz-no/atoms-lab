@@ -18,7 +18,7 @@
 1. 打开 https://ezz-no.github.io/atoms-lab/ ；
 2. 默认即为**服务端模式**：直接描述想要的应用或点选模板，**无需任何 API Key**，请求发往 Atoms 匿名接口 `https://api.roroll.fun/api/atoms`；
 3. 观看智能体执行过程：服务端模式下轮询阶段 / 轮次 / 工具调用进度；如切到 BYOK，则能看到浏览器内每轮模型调用、工具调用（写文件 / 校验）与修复；
-4. 在右侧沙盒 iframe 里直接操作生成出来的应用，在对话里继续追问修改，切换历史版本，或生成分享链接；
+4. 在右侧**独立执行沙箱**里直接操作生成出来的应用（每应用独立后端容器 + opaque origin），在对话里继续追问修改，切换历史版本，或生成分享链接；
 5. 需要自带模型时，在「设置 → 生成方式」切到 BYOK，选择 **OpenCode**（或任意 OpenAI 兼容接口）并填入自己的 Key；Key 只保存在当前浏览器 `localStorage`。
 
 ---
@@ -29,7 +29,7 @@
 
 **Atoms Lab**：一个静态托管的 AI 应用构建器。用一句自然语言描述想法，由**真实大模型 / 服务端智能体**通过最小多轮工具调用 Agent 生成可运行的多文件应用（`index.html` / `styles.css` / `app.js`）或自包含 `preview_html`，实时预览、持续迭代、版本回退、一键分享。
 
-- **技术形态**：纯静态站点（HTML / CSS / 原生 ES Modules），**无构建步骤、无需注册**。
+- **技术形态**：前端为静态站点（HTML / CSS / 原生 ES Modules），**无构建步骤、无需注册**；每个服务端生成的应用拥有独立后端容器执行沙箱。
 - **默认生成方式**：Atoms 服务端匿名接口（`https://api.roroll.fun/api/atoms`），**无需 API Key**；服务端智能体负责生成、校验并返回 `files` + `preview_html` + `validation` + `meta`。
 - **BYOK 兜底**：设置里可切换为自带模型 Key，在浏览器内运行同一套最小工具调用 Agent；BYOK 默认供应商为 OpenCode（`https://api.roroll.fun/opencode`，薄代理转发到 OpenCode Go 官方端点），也支持 OpenAI / DeepSeek / OpenRouter / 任意 OpenAI 兼容接口。
 - **重要说明**：项目里**没有任何本地模板拼装 / 确定性假生成 / 离线回退**。所有应用代码都来自模型 / 服务端响应；服务不可用时只报错，不伪造产物。
@@ -42,7 +42,7 @@
 | --- | --- |
 | 可运行网页应用 | https://ezz-no.github.io/atoms-lab/ ，GitHub Pages 托管 |
 | 智能体驱动代码生成 | 最小多轮工具调用 Agent：`write_file` / `delete_file` / `validate_app` 三个工具循环 |
-| 可视化网页展示 | 右侧沙盒 iframe 实时运行生成应用；多文件代码视图；版本历史 |
+| 可视化网页展示 | 右侧 iframe 加载每应用独立后端沙箱 URL（opaque origin，无 `allow-same-origin`）；多文件代码视图；版本历史 |
 | 真实交互 | 描述需求 → Agent 生成/修改 → 验证 → 预览 → 追问迭代，全程可操作 |
 | 数据持久化 | 项目、版本、对话、Agent 历史、设置全部存 `localStorage`；生成应用自身数据也持久化在 iframe 内 |
 | 基本使用流程 | 默认服务端模式免 Key：描述/模板 → 提交任务并轮询进度 → 预览 `preview_html` → 迭代 → 版本回退；可切 BYOK |
@@ -58,7 +58,7 @@
 | BYOK 兜底 | 设置里切到自带 Key，在浏览器内运行最小多轮工具调用 Agent；OpenCode 为 BYOK 默认供应商，也可用任意 OpenAI 兼容接口 |
 | 多轮工具调用 Agent | BYOK 模式下模型通过 `write_file` / `delete_file` / `validate_app` 在浏览器工作区里读写文件、校验并自行修复；按项目保留文字对话历史 |
 | 服务端 BYOK 供应商 | OpenCode 预置 Go 官方 chat-completions 地址与模型列表（`deepseek-v4.1-flash` / `glm-5.3` / `kimi-k3` / `minimax-m3.1-flash` 等） |
-| 真实可交互预览 | 模型产出的应用在沙盒 iframe 中运行，支持自己的状态与 `localStorage` 持久化 |
+| 每应用独立执行沙箱 | 服务端按 `app_id` 拉起一次性容器（`--network=none` / 只读根文件系统 / 192MB / 0.25 CPU / pids 64 / UID 65534），经 Unix socket 反代；应用状态由沙箱 KV 按应用隔离持久化 |
 | 智能体执行轨迹 | 实时展示每轮模型调用（每秒刷新耗时）、每次工具调用与最终校验；可折叠 trace |
 | 代码校验 | HTML 结构、CSS 花括号配对、JavaScript 语法（`new Function`）、外部网络依赖 |
 | 多文件代码视图 | 文件 tab + 语法高亮 + 行号 + 一键复制 |
@@ -86,12 +86,14 @@ flowchart LR
     AGENT["最小 Agent 循环（BYOK）<br/>tool_calls ⇄ 工作区（index.html / styles.css / app.js）<br/>write_file · delete_file · validate_app"]
     PIPE["产物管线<br/>文件白名单 · 校验 · preview_html / 内联预览"]
     STORE["localStorage<br/>项目、版本、消息、history、设置"]
-    PREVIEW["沙盒 iframe<br/>生成应用 + 自有 localStorage"]
+    RUNTIME["每应用独立执行沙箱<br/>Docker 容器 · --network=none · /__atoms/kv"]
     SHARE["分享编码<br/>gzip + base64url → URL hash（超长降级）"]
   end
   SERVER["Atoms 服务端匿名接口<br/>/api/atoms/generate + /tasks/:id"]
   UI --> SERVER
   SERVER --> PIPE
+  SERVER --> RUNTIME
+  UI --> RUNTIME
   UI --> AGENT
   AGENT <--> LLM
   AGENT --> PIPE --> PREVIEW
@@ -108,10 +110,10 @@ flowchart LR
 | **BYOK 兜底 + 最小工具调用 Agent** | 自带 Key 时在浏览器内复用同一套工具循环；服务端不可用或额度用尽仍可继续使用 | 需要支持 OpenAI `tools` / `tool_calls` 的模型；非流式请求期间只有耗时提示；最多 8 轮、单次 180s 超时 |
 | **`preview_html` 贯通** | 服务端返回的自包含预览同时用于预览、导出与分享，避免前端重建差异；缺失时才回退三文件内联 | 前端跳过服务端产物的 `new Function` 语法复检；`preview_html` 占用 `localStorage` 与分享长度，需降级策略 |
 | **BYOK 默认 OpenCode（远程 CORS 薄代理）** | OpenCode 官方端点不返回 `Access-Control-Allow-Origin`，Go 端点还要求 `x-opencode-session`（触发预检），纯静态页面无法直连；`api.roroll.fun/opencode` 仅转发 `POST` / `OPTIONS` 并补 CORS 头，不保存、不记录 Key | 依赖该代理在线；未做速率限制 |
-| **纯静态、无后端** | 站点由 GitHub Pages 直接托管；无构建、无冷启动；项目数据不出浏览器 | 默认生成依赖外部服务端接口；没有跨设备云同步；分享依赖 URL 长度 |
+| **每应用独立后端容器沙箱** | 生成应用的代码与状态不在工作台页面源下执行；每应用一容器、无外网出口、资源限额、按 app_id 隔离 KV；iframe 使用 opaque origin | 依赖北京机 Docker daemon + `atoms-sandboxd` / `atoms-runtime-api` 两个 systemd 服务；空闲 30 分钟回收容器（保留数据卷） |
 | **API Key 仅存 localStorage（仅 BYOK）** | 服务端模式不需要 Key；BYOK 的 Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用应加服务端代理 / 配额 |
 | **生成物约束为三个文件** | 预览、导出、分享、校验共用同一条管线；纯原生无构建 | 不支持 npm 依赖与前端框架；换来完全可控、可离线打开的产物 |
-| **预览 `srcdoc` + `allow-same-origin`** | 生成应用可使用 `localStorage`，迭代后数据不丢；父页可读取预览文档做验证 | 只运行受约束的模型产物；对外部不可信代码需更严格沙盒 |
+| **`srcdoc` 降级路径** | 仅当服务端沙箱不可用时回退到自包含 HTML 预览，且明确无服务端隔离 | 降级路径仍需 `allow-same-origin` 才能保留浏览器本地状态；不作为默认运行方式 |
 | **分享编码进 URL fragment** | 静态站点无服务器，fragment 不发送到服务器，天然私有且可离线解析 | 链接数 KB 级长度，个别聊天工具可能折叠但不影响打开 |
 | **版本不可变 + 稳定数据 key** | 回退只是切换快照；生成应用的数据 key 基于项目 id，模型改写后用户数据仍在 | 版本占 localStorage（约 5MB 上限），提供导出备份与清空入口 |
 | **不引入 UI 框架/构建工具** | 原生 ES Modules，零依赖、零编译；上传即运行 | 组件复用靠模块与函数而非框架；代码量小、逻辑清晰 |
@@ -134,6 +136,30 @@ flowchart LR
 - **默认模型**：`deepseek-v4.1-flash`
 - **可选模型**：`deepseek-v4.1-flash-fast`、`deepseek-v4-pro`、`glm-5.3`、`glm-5.3-flash`、`glm-5.4`、`kimi-k3`、`kimi-k3.1-pro`、`mimo-v2.6-flash`、`minimax-m3.1-flash`、`minimax-m4`、`hy4-flash` 等
 - **安全**：仓库与公开页面**不包含任何 API Key**；Key 只保存在单个浏览器 `localStorage`，直接发往用户所填端点。
+
+### 2.5 每应用独立执行沙箱（默认运行态）
+
+生成应用不在浏览器工作台同源 iframe 中执行，而是由后端为**每个 `app_id`**拉起独立容器；前端 iframe 通过 `src` 加载隔离运行态 URL，且不带 `allow-same-origin`（opaque origin）。
+
+```mermaid
+flowchart LR
+  UI["工作台 iframe<br/>src=/api/atoms/runtime/<id>/<br/>opaque origin"] --> API["atoms-runtime-api<br/>:8098"]
+  API -->|"POST /apps {id, html}"| D["atoms-sandboxd<br/>Unix socket root-only"]
+  D -->|"Docker CLI"| C["每应用独立容器<br/>atoms-sandbox:latest"]
+  API -->|"反代 /<id>/app.sock"| C
+  C -->|"/__atoms/kv → /data/kv.json"| KV["按 app_id 隔离的持久化"]
+```
+
+| 组件 | 职责 |
+| --- | --- |
+| `deploy/atoms-sandbox/` | scratch 镜像、UID 65534、仅监听 `/data/app.sock`；注入 `localStorage` 垫片（同步读内存、写 `/__atoms/kv`） |
+| `deploy/atoms-sandboxd/` | 按 `app_id` 拉起/重建/停止容器，30 分钟空闲回收（保留卷）、最多 24 个活跃容器；root-only Unix socket，无新密钥 |
+| `deploy/atoms-runtime-api/` | `POST /api/atoms/runtime` 注册并返回 `runtime_url`；`GET/POST /api/atoms/runtime/:id/...` 反代容器 socket；nginx 前缀路由 |
+| `atoms-lab/js/runtime.js` + `js/app.js` | 有 `runtimeUrl` 时 iframe 改 `src` 并移除 `allow-same-origin`；服务端沙箱不可用时降级 `srcdoc` |
+
+**容器硬约束**：`--network=none`、`--read-only`、`--cap-drop=ALL`、`--security-opt=no-new-privileges`、`--memory=192m --memory-swap=192m --cpus=0.25 --pids-limit=64`、`--user=65534:65534`；仅 bind-mount 每应用 `/data` 目录与 Unix socket，无宿主端口映射。`app_id` 仅允许 `[A-Za-z0-9_-]{1,64}`；opaque origin 的 `Origin: null` 请求通过 CORS `*` 放行 KV（无凭据）。
+
+**与生成期验证的区别**：`ezzno/logic/atomsLogic/verify.go` 的 `RunVerify` 是一次性共享 headless Chrome 验证（捕获 `console.error` / `exception` / 子资源错误）；运行态则是每应用独立容器，二者不共用进程。
 
 ---
 
@@ -221,7 +247,7 @@ Agent 事件（`model-start / model-end / tool-start / tool-end`）直接投影�
 - **并行工具执行**：同一轮多个 `tool_calls` 串行执行，没有并发与依赖调度。
 - **网络重试**：单次请求失败（超时 / 5xx / 限流）直接失败，不自动重试或退避。
 - **非 tool-calling 模型降级**：不支持 `tools` 的模型会直接报错，没有旧 JSON 协议兼容分支。
-- **运行时验证闭环**：没有在沙盒里真正执行生成应用并捕获运行时报错；`validateFiles` 仍是静态检查。
+- **BYOK 本地运行态隔离**：BYOK 模式产物在浏览器本地以 `srcdoc` 降级预览（同源）；独立后端容器沙箱仅覆盖默认服务端模式与作品广场Gallery。
 - **持久化与协作**：工作区只存 `localStorage`（约 5MB），没有 IndexedDB、云端同步、多人会话或跨会话长期记忆。
 - **计划 / 子 Agent / 检索**：没有独立 plan 工具、子任务拆分、长期记忆或 RAG。
 - **提示注入防护**：system 里直接塞入已有文件内容，未做不可信内容清洗或隔离。
@@ -256,14 +282,17 @@ Agent 事件（`model-start / model-end / tool-start / tool-end`）直接投影�
 - 纯前端分享链接（gzip + base64url，超长自动降级并提示）、Remix、单文件 HTML 导出（优先 `preview_html`）、JSON 备份导入导出
 - 配额与存储降级：`localStorage` 写满逐级剥离 / 裁剪并提示；服务端配额 / 限流错误给出可读原因
 - 响应式：桌面三栏 / 移动抽屉 + Chat·Preview 切换；亮暗主题；中英双语界面
-- 自动化：26 组 Node 单测 + 无头 Chrome E2E（mock 模型与服务端，覆盖 BYOK 与服务端双路径）
+- 每应用独立执行沙箱：容器 + `atoms-sandboxd` + `atoms-runtime-api` + 前端 opaque origin iframe，按 app 隔离 KV 持久化
+- 自动化：35 组 `atoms-lab` Node 单测 + `deploy/atoms-sandbox` / `deploy/atoms-runtime-api` Go 单测 + 无头 Chrome E2E（含 10h 隔离运行态场景）
 
 ### 5.2 已知边界（未做 / 取舍）
 
 - 默认服务端模式依赖 `api.roroll.fun/api/atoms` 在线与配额（匿名限流 / 每日上限），不可用时只报错不伪造；BYOK 模式必须有支持 OpenAI `tools` / `tool_calls` 的模型与有效订阅
 - **不支持流式输出**，任务执行期间只有阶段 / 轮次 / 耗时进度；服务端模式下校验由服务端完成，前端只做结构等兜底检查
 - 工具调用轨迹不跨轮重放，历史只保留最近 12 条文字消息；无 token 预算统计 / 上下文压缩；单轮工具串行执行，写文件只能整文件覆盖
-- 生成代码只做静态校验（`validate_app` + 最终复检），没有在沙盒里真正执行生成应用并捕获运行时错误
+- 服务端生成期验证只覆盖静态/加载期报错（`RunVerify` + 最终复检）；运行态容器不捕获交互期业务异常并回喂模型
+- BYOK 本地模式仍以同源 `srcdoc` 预览，不享有独立后端容器沙箱
+- 独立沙箱无按用户配额与完整控制面（start/stop/reset/logs API 尚在管理器内部），仅按 IP 限流与全局 24 容器上限
 - 没有账号与云端同步：数据在当前浏览器；跨设备通过分享链接或 JSON 备份迁移
 - 分享链接 gzip 后仍需数 KB 级 URL；版本存储占 localStorage（约 5MB 上限），未做自动压缩 / 清理
 - 未实现多人协作、素材上传、zip 导出
@@ -336,6 +365,12 @@ npm test
 - **浏览器工作台截图**：
 
 ![浏览器真实生成工作台](docs/quit-smoking-workspace.png)
+
+### 6.4 独立沙箱线上实测
+
+- `POST https://api.roroll.fun/api/atoms/runtime` 注册 `app_live_smoke` → `200 {"ok":true,"runtime_url":"/api/atoms/runtime/app_live_smoke/","running":true}`
+- `GET /api/atoms/runtime/app_live_smoke/` 返回注入 KV 垫片的 HTML；`POST /__atoms/kv`（`Origin: null`）写入 `{"smoke":"ok"}`，`GET` 读回一致
+- 容器实测参数：`net=none ro=true user=65534:65534 cap=[ALL] mem=201326592 cpus=250000000`
 
 ---
 

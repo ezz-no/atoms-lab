@@ -322,6 +322,23 @@ export async function getAtomsApp({ baseUrl, id, signal } = {}) {
   return app;
 }
 
+export async function registerAtomsRuntime({ baseUrl, html, files, signal } = {}) {
+  const base = normalizeAtomsBase(baseUrl);
+  const body = {};
+  if (typeof html === 'string' && html.trim()) body.html = html;
+  if (Array.isArray(files) && files.length) body.files = files;
+  if (!body.html && !body.files) throw makeAtomsError('invalid_request', 400, 'html or files required');
+  const payload = await atomsFetchJson(base + '/runtime', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  }, signal);
+  if (!payload || payload.ok === false || !payload.runtime_url) {
+    throw makeAtomsError('invalid_response', 200, 'invalid runtime response');
+  }
+  return { id: payload.id || '', runtimeUrl: payload.runtime_url, running: !!payload.running };
+}
+
 export function llmConfigured(settings) {
   const llm = settings && settings.llm;
   return !!(llm && llm.apiKey && llm.baseUrl && llm.model);

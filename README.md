@@ -47,7 +47,8 @@ Atoms 的核心体验是「描述 → 智能体生成 → 可视化预览 → �
 | 服务端模式（默认） | 无需 API Key：提交匿名生成任务 → 轮询进度（stage / round / tool_calls）→ 接收 `files` + 自包含 `preview_html` + `validation` + `meta`；支持迭代时携带当前文件与对话历史 |
 | BYOK 兜底 | 设置里切换为自带 Key，在浏览器内运行最小多轮 Agent；OpenCode 为默认供应商，也支持 OpenAI / DeepSeek / OpenRouter / 自定义端点 |
 | 多轮工具调用 Agent | BYOK 模式下模型通过 `write_file` / `delete_file` / `validate_app` 三个工具在浏览器工作区里读写文件、校验并自行修复；按项目保留文字对话历史 |
-| 真实可交互预览 | 模型产出的应用在沙盒 iframe 中运行，支持自己的状态与 `localStorage` 持久化 |
+| 每应用独立执行沙箱 | 每应用独立后端容器（`--network=none` / 只读根文件系统 / 192MB / 0.25 CPU / UID 65534），iframe opaque origin（无 `allow-same-origin`），状态经 `/__atoms/kv` 按 app 隔离持久化 |
+| 真实可交互预览 | 沙箱应用可直接操作，刷新后状态保留；沙箱不可用时降级为 `srcdoc` 预览 |
 | 智能体执行轨迹 | 实时展示每一步（准备请求 / 调用模型 / 写入各文件 / 校验），最终回复附带可折叠 trace、模型名与版本号 |
 | 代码校验 | 检查文档结构、CSS 花括号配对、JavaScript 语法（`new Function` 编译检查）、是否依赖外部网络，并展示通过项与告警 |
 | 多文件代码视图 | 文件 tab + 语法高亮 + 行号 + 一键复制 |
@@ -70,12 +71,14 @@ flowchart LR
     AGENT["最小 Agent 循环（BYOK）<br/>tool_calls ⇄ 工作区（index.html / styles.css / app.js）"]
     PIPE["产物管线<br/>文件白名单 · 校验 · preview_html / 内联预览"]
     STORE["localStorage<br/>项目、版本、消息、history、设置"]
-    PREVIEW["沙盒 iframe<br/>生成应用 + 自有 localStorage"]
+    RUNTIME["每应用独立执行沙箱<br/>Docker 容器 + /__atoms/kv"]
     SHARE["分享编码<br/>gzip + base64url → URL hash（超长降级）"]
   end
   SERVER["Atoms 服务端匿名接口<br/>/api/atoms/generate + /tasks/:id"]
   UI --> SERVER
   SERVER --> PIPE
+  SERVER --> RUNTIME
+  UI --> RUNTIME
   UI --> AGENT
   AGENT <--> LLM
   AGENT --> PIPE --> PREVIEW
@@ -91,7 +94,7 @@ flowchart LR
 | **默认 Atoms 服务端匿名接口** | 评估者无需提供 API Key，打开即用；服务端智能体完成生成、校验并返回自包含 `preview_html`，任何浏览器都能直接预览 | 依赖 `api.roroll.fun` 在线与配额；匿名接口有频率 / 每日上限，超限映射为中文错误并建议改用 BYOK |
 | **BYOK 作为兜底** | 自带 Key 时可在浏览器内复用同一套最小工具调用 Agent；OpenCode 代理 `https://api.roroll.fun/opencode` 补 CORS 头，模型池覆盖 DeepSeek / GLM / Kimi / MiniMax 等 | 浏览器直连受服务商 CORS 与速率限制影响；需要支持 `tools` / `tool_calls` 的模型；最多 8 轮、单次 180s 超时 |
 | **`preview_html` 贯通** | 服务端返回的自包含 HTML 直接作为预览、导出与分享的唯一产物；没有 `preview_html` 时才回退到三文件内联 | 服务端校验由服务端完成，前端跳过 `new Function` 语法检查；`preview_html` 可能较大并占用 localStorage / 分享长度 |
-| **纯静态、无后端** | 站点仅由 GitHub Pages 托管，无需构建、无冷启动；项目/对话数据只存浏览器 | 默认生成依赖外部服务端接口；没有跨设备云同步；分享依赖 URL 长度 |
+| **每应用独立后端容器沙箱** | 应用代码与状态不在工作台源下执行；每应用一容器、无外网出口、资源限额、按 app_id 隔离 KV | 依赖北京机 Docker daemon 与 `atoms-sandboxd` / `atoms-runtime-api`；空闲 30 分钟回收容器（保留卷） |
 | **API Key 仅存 localStorage（仅 BYOK）** | 服务端模式不需要 Key；BYOK 的 Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用时，应加一层服务端代理 / 配额 |
 | **生成物约束为 `index.html` / `styles.css` / `app.js`** | 预览、导出、分享、校验共用同一条管线；纯原生无构建 | 不支持 npm 依赖与前端框架；换来完全可控、可离线打开的产物 |
 | **预览 `srcdoc` + `allow-same-origin`** | 生成应用可使用 `localStorage`，迭代后数据不丢；父页可读取预览文档做验证 | 只运行受约束的模型产物；对外部不可信代码需更严格的沙盒 |
@@ -187,14 +190,17 @@ flowchart TD
 - 纯前端分享链接（gzip + base64url，超长自动降级并提示）、Remix、单文件 HTML 导出（优先 `preview_html`）、JSON 备份导入导出
 - 配额与存储降级：`localStorage` 写满逐级剥离 / 裁剪并提示；服务端配额 / 限流错误给出可读原因
 - 响应式：桌面三栏 / 移动抽屉 + Chat·Preview 切换；亮暗主题；中英双语界面
-- 自动化：26 组 Node 单测（含服务端提交 / 轮询 / 错误映射 / 进度映射 / `preview_html` / 分享与存储降级）+ 无头 Chrome E2E（mock 模型与服务端，验证 BYOK 与服务端双路径、生成/迭代/分享/降级/持久化/移动端/错误不产版本）
+- 每应用独立执行沙箱（容器 + sandboxd + runtime-api + opaque origin iframe + KV 持久化）
+- 自动化：35 组 Node 单测 + 沙箱/runtime-api Go 单测（含服务端提交 / 轮询 / 错误映射 / 进度映射 / `preview_html` / 分享与存储降级）+ 无头 Chrome E2E（mock 模型与服务端，验证 BYOK 与服务端双路径、生成/迭代/分享/降级/持久化/移动端/错误不产版本）
 
 ### 已知边界（未做 / 取舍）
 
 - 默认服务端模式依赖 `api.roroll.fun/api/atoms` 在线与配额（匿名限流 / 每日上限），不可用时只报错，不本地伪造；BYOK 模式下必须有支持 OpenAI `tools` / `tool_calls` 的模型与有效订阅
 - **不支持流式输出**，任务执行期间只有阶段 / 轮次 / 耗时进度；服务端模式由服务端校验，前端仅做结构等兜底检查
 - 工具调用轨迹不跨轮重放，历史只保留最近 12 条文字消息；无 token 预算统计 / 上下文压缩；单轮工具串行执行，写文件只能整文件覆盖
-- 生成代码只做静态校验（`validate_app` + 最终复检），没有在沙盒里真正执行生成应用并捕获运行时错误
+- 服务端生成期验证只覆盖静态 / 加载期报错（`RunVerify` + 最终复检），运行态容器不捕获交互期异常回喂模型
+- BYOK 本地模式仍用同源 `srcdoc` 预览，不享有独立后端容器沙箱
+- 独立沙箱尚未提供按用户配额与完整控制面（start/stop/reset/logs），仅按 IP 限流与全局 24 容器上限
 - 没有账号与云端同步：数据在当前浏览器；跨设备通过分享链接或 JSON 备份迁移
 - 分享链接 gzip 后仍需数 KB 级 URL；版本存储占 localStorage（约 5MB 上限），未做自动压缩/清理
 - 未实现多人协作、素材上传、zip 导出

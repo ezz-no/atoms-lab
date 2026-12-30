@@ -426,5 +426,8 @@ export async function runServerAgent({
     toolCalls,
     durationMs,
     meta,
+    taskId: out && out.taskId ? out.taskId : '',
+    runtimeId: (result.runtime_id || result.runtimeId) || '',
+    runtimeUrl: (result.runtime_url || result.runtimeUrl) || '',
   };
 }

@@ -172,7 +172,11 @@ async function main() {
   let mockMode = 'ok';
   let mockDark = false;
   let serverMockMode = 'ok';
+  let runtimeMode = false;
   let galleryMode = 'ok';
+  const runtimeKV = new Map();
+  const runtimeHits = new Map();
+  let mockPort = 0;
   const serverTasks = new Map();
   let serverTaskSeq = 0;
   const galleryPreviewHtml = (id, title) => `<!doctype html>
@@ -215,11 +219,59 @@ async function main() {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       const urlPath = new URL(req.url, 'http://127.0.0.1').pathname;
+      if (urlPath === '/atoms/runtime' && req.method === 'POST') {
+        if (!runtimeMode) {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'sandbox unavailable' }));
+          return;
+        }
+        let j = {};
+        try { j = JSON.parse(body); } catch (e) {}
+        const id = j.id || 'app_mock_1';
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: true, id, runtime_url: `http://127.0.0.1:${mockPort}/api/atoms/runtime/${id}/`, running: true }));
+        return;
+      }
+      if (urlPath.startsWith('/api/atoms/runtime/')) {
+        const parts = urlPath.slice('/api/atoms/runtime/'.length).split('/').filter(Boolean);
+        const rid = parts[0] || '';
+        const tail = parts.slice(1).join('/');
+        if (tail !== '__atoms/kv') runtimeHits.set(rid, (runtimeHits.get(rid) || 0) + 1);
+        if (tail === '__atoms/kv') {
+          res.setHeader('Content-Type', 'application/json');
+          if (req.method === 'GET') {
+            res.end(JSON.stringify(Object.fromEntries(runtimeKV.get(rid) || new Map())));
+          } else if (req.method === 'POST') {
+            let j = {};
+            try { j = JSON.parse(body); } catch (e) {}
+            const store = runtimeKV.get(rid) || new Map();
+            if (j.op === 'set') store.set(String(j.key), String(j.value));
+            else if (j.op === 'remove') store.delete(String(j.key));
+            else if (j.op === 'clear') store.clear();
+            runtimeKV.set(rid, store);
+            res.writeHead(204);
+            res.end();
+          } else { res.writeHead(405); res.end(); }
+          return;
+        }
+        const kvBase = `http://127.0.0.1:${mockPort}/api/atoms/runtime/${encodeURIComponent(rid)}/__atoms/kv`;
+        const html = `<!doctype html><html><head><meta charset="utf-8"><title>runtime-sandbox</title></head><body>
+<h1 id="runtime-marker">RUNTIME_SANDBOX_${rid}</h1>
+<script>
+var store={};try{var r=new XMLHttpRequest();r.open('GET',${JSON.stringify(kvBase)},false);r.send();if(r.status===200)store=JSON.parse(r.responseText)||{};}catch(e){}
+Object.defineProperty(window,'localStorage',{configurable:true,value:{getItem:function(k){return Object.prototype.hasOwnProperty.call(store,String(k))?store[String(k)]:null;},setItem:function(k,v){store[String(k)]=String(v);var r=new XMLHttpRequest();r.open('POST',${JSON.stringify(kvBase)},false);r.setRequestHeader('Content-Type','application/json');r.send(JSON.stringify({op:'set',key:String(k),value:String(v)}));},removeItem:function(k){delete store[String(k)];},clear:function(){store={};},key:function(i){return Object.keys(store)[i]||null;},get length(){return Object.keys(store).length;}}});
+document.getElementById('runtime-marker').dataset.saved = localStorage.getItem('atoms_e2e') || '';
+</script></body></html>`;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(html);
+        return;
+      }
       let parsedBody = null;
       try { parsedBody = JSON.parse(body); } catch (e) {}
       if (urlPath === '/atoms/generate' && req.method === 'POST') {
@@ -369,7 +421,7 @@ async function main() {
     });
   });
   await new Promise((r) => mockServer.listen(0, '127.0.0.1', r));
-  const mockPort = mockServer.address().port;
+  mockPort = mockServer.address().port;
 
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atoms-e2e-'));
   const proc = spawn(CHROME, [
@@ -1064,8 +1116,38 @@ async function main() {
     check(/关闭/.test(galleryDisabled.state) && galleryDisabled.cards === 0, 'gallery disabled state uses Chinese copy and clears cards', galleryDisabled);
     galleryMode = 'ok';
 
+    console.log('10h) Isolated per-app backend runtime sandbox');
+    runtimeMode = true;
+    await evalJs(`document.querySelector('#brand-btn').click(); true`);
+    await sleep(120);
+    await evalJs(`document.querySelector('#home-templates [data-tpl="todo"]').click(); true`);
+    await waitUntil(() => {
+      const f = document.querySelector('#preview-frame');
+      return f && f.getAttribute('src') && f.getAttribute('src').includes('/api/atoms/runtime/');
+    }, 'isolated runtime src set', 30000);
+    const runtimeFrame = await evalJs(`(() => {
+      const f = document.querySelector('#preview-frame');
+      const s = f.getAttribute('sandbox') || '';
+      return { src: f.getAttribute('src'), sandbox: s, srcdocLen: (f.getAttribute('srcdoc') || '').length };
+    })()`);
+    check(/\/api\/atoms\/runtime\//.test(runtimeFrame.src) && !/allow-same-origin/.test(runtimeFrame.sandbox) && runtimeFrame.srcdocLen === 0,
+      'iframe uses isolated sandbox src without allow-same-origin', runtimeFrame);
+    const rid = runtimeFrame.src.split('/api/atoms/runtime/')[1].replace(/\/$/, '');
+    const kvUrl = `http://127.0.0.1:${mockPort}/api/atoms/runtime/${rid}/__atoms/kv`;
+    const setRes = await fetch(kvUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'set', key: 'atoms_e2e', value: 'persisted' }),
+    });
+    const kvRead = await (await fetch(kvUrl)).json();
+    check(setRes.status === 204 && kvRead.atoms_e2e === 'persisted', 'sandbox KV persists per app', kvRead);
+    check((runtimeHits.get(rid) || 0) > 0, 'isolated sandbox HTML served to iframe', runtimeHits.get(rid) || 0);
+    check(await evalJs(`(() => JSON.parse(localStorage.getItem('atomslab.db.v1')).projects.some(p => p.versions.some(v => v.runtimeUrl)))()`),
+      'runtime URL persisted with version');
+    runtimeMode = false;
+
     console.log('11) Console errors');
-    const realErrors = consoleErrors.filter((e) => !/favicon\.ico/.test(e) && !/status of (404|429|500)/.test(e));
+    const realErrors = consoleErrors.filter((e) => !/favicon\.ico/.test(e) && !/status of (404|429|500|503)/.test(e));
     check(realErrors.length === 0, 'no unexpected console/runtime errors', realErrors.slice(0, 5));
 
     if (failures.length) {

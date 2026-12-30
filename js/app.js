@@ -2,6 +2,7 @@ import * as catalog from './catalog.js';
 import * as store from './store.js';
 import * as llm from './llm.js';
 import * as agent from './agent.js';
+import * as runtime from './runtime.js';
 import * as messages from './messages.js';
 import {
   uid, escapeHtml, sleep, formatRelative, formatDate, copyText, download, slugify,
@@ -105,7 +106,7 @@ const I18N = {
       ['Generation mode', 'Server mode is the default and needs no API key: requests go to the Atoms anonymous endpoint and the server-side agent returns the app files plus a self-contained preview. You can switch to BYOK and use any OpenAI-compatible endpoint instead.'],
       ['Agent loop', 'Each turn sends the recent conversation plus the current workspace to the model with three tools: write_file, delete_file and validate_app. The model edits files through tool calls, runs validation, fixes failures and then replies with a summary — instead of returning one JSON blob.'],
       ['Validate', 'Server runs report their own validation result; local BYOK runs validate HTML structure, CSS brace balance, JavaScript syntax and external dependencies before preview.'],
-      ['Preview', 'The app runs in a sandboxed iframe using the server self-contained preview_html when available (falling back to combined files). Generated apps keep their own data in localStorage, so state survives reloads and new versions.'],
+      ['Isolated runtime', 'Each server-generated app runs in its own backend container with --network=none, read-only rootfs and strict resource limits. The preview iframe has an opaque origin (no allow-same-origin); app state is persisted per app via the sandbox KV endpoint.'],
       ['Iterate, version & share', 'Follow-ups carry the last 12 text messages and the current files as context, so the agent modifies the existing app. Each completed turn creates an immutable version; share links encode the whole app into the URL fragment and export downloads a standalone HTML file.'],
     ],
     aboutFooter: 'Persistence: localStorage · Sharing: URL-encoded payload (degrades when oversized) · Generation: Atoms server agent / BYOK model API.',
@@ -239,7 +240,7 @@ const I18N = {
       ['生成方式', '默认的服务端模式无需 API Key：请求发往 Atoms 匿名接口，由服务端智能体返回应用文件与自包含预览。也可以在设置里切换为自带模型 Key，直连任意 OpenAI 兼容接口。'],
       ['智能体循环', '每轮把最近对话与当前工作区发给模型，并提供三个工具：write_file、delete_file、validate_app。模型通过工具调用改文件、跑校验、修失败项，最后用文字总结——不再一次性返回整份 JSON。'],
       ['代码校验', '服务端模式直接使用服务端返回的校验结果；本地 BYOK 模式在预览前检查文档结构、CSS 花括号配对、JavaScript 语法以及外部网络依赖。'],
-      ['实时预览', '应用运行在沙盒 iframe 中；优先使用服务端返回的 preview_html 自包含预览（没有时回退到合并文件）。生成的应用会把自身数据保存到 localStorage，刷新或切换版本后仍然保留。'],
+      ['独立执行沙箱', '每个服务端生成的应用都在独立后端容器中运行（--network=none、只读根文件系统、CPU/内存/pids 限额）；预览 iframe 使用 opaque origin（无 allow-same-origin），应用数据经沙箱 KV 接口按应用隔离持久化。'],
       ['迭代、版本与分享', '追问会带上最近 12 条文字对话与当前文件，让智能体在现有应用上修改。每轮成功生成都会保存为不可变版本；分享链接会把整个应用编码进 URL，导出可下载单文件 HTML。'],
     ],
     aboutFooter: '持久化：localStorage · 分享：URL 编码载荷（超限自动降级） · 生成：Atoms 服务端智能体 / 自带模型 Key。',
@@ -612,6 +613,27 @@ function ensureProjectHistory(project) {
   return hist;
 }
 
+async function ensureVersionRuntime({ id, html, files, baseUrl }) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await llm.registerAtomsRuntime({
+      baseUrl: baseUrl || serverBaseUrl(),
+      html,
+      files,
+      signal: ctrl.signal,
+    });
+    return {
+      runtimeId: res.id || id || '',
+      runtimeUrl: runtime.absoluteRuntimeUrl(res.runtimeUrl, serverBaseUrl()),
+    };
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function runGeneration(project, prompt, opts) {
   if (state.runs.has(project.id)) return;
   if (!ensureModelReady()) return;
@@ -749,6 +771,10 @@ async function runGeneration(project, prompt, opts) {
       ? await agent.runServerAgent(runArgs)
       : await agent.runAgent(runArgs);
 
+    const serverRuntime = useServer
+      ? await ensureVersionRuntime({ id: res.taskId, html: res.previewHtml })
+      : null;
+
     const validation = (res.validation && typeof res.validation === 'object' && Array.isArray(res.validation.checks))
       ? res.validation
       : catalog.validateFiles(res.files, { previewHtml: res.previewHtml });
@@ -778,6 +804,8 @@ async function runGeneration(project, prompt, opts) {
       plan,
       files: res.files,
       previewHtml: res.previewHtml || '',
+      runtimeUrl: serverRuntime ? serverRuntime.runtimeUrl : (res.runtimeUrl || ''),
+      runtimeId: serverRuntime ? serverRuntime.runtimeId : (res.runtimeId || ''),
       validation,
       meta: versionMeta,
       spec: {
@@ -1068,6 +1096,24 @@ function autoGrow(el) {
   el.style.height = Math.max(22, Math.min(el.scrollHeight, 120)) + 'px';
 }
 
+function versionRuntimeUrl(version) {
+  return runtime.versionRuntimeUrl(version, serverBaseUrl());
+}
+
+function setIsolatedFrame(frame, runtimeUrl, html) {
+  if (!frame) return false;
+  if (runtimeUrl) {
+    frame.removeAttribute('srcdoc');
+    frame.setAttribute('sandbox', runtime.SANDBOX_RUNTIME);
+    if (frame.getAttribute('src') !== runtimeUrl) frame.src = runtimeUrl;
+    return true;
+  }
+  frame.removeAttribute('src');
+  frame.setAttribute('sandbox', runtime.SANDBOX_FALLBACK);
+  frame.srcdoc = html;
+  return false;
+}
+
 function renderPreview(project, version) {
   const frame = $('#preview-frame');
   const empty = $('#preview-empty');
@@ -1078,18 +1124,21 @@ function renderPreview(project, version) {
     empty.hidden = false;
     url.textContent = 'atomslab.app / preview';
     state.previewKey = null;
+    state.previewRuntime = '';
     return;
   }
   empty.hidden = true;
   bf.hidden = false;
   bf.classList.toggle('phone', state.device === 'phone');
   url.textContent = 'atomslab.app / ' + slugify(project.title || 'app') + '-v' + version.idx;
-  if (state.previewKey !== version.id) {
+  const runtimeUrl = versionRuntimeUrl(version);
+  if (state.previewKey !== version.id || state.previewRuntime !== runtimeUrl) {
     state.previewKey = version.id;
+    state.previewRuntime = runtimeUrl;
     try {
-      frame.srcdoc = catalog.previewHtmlFor(version);
+      setIsolatedFrame(frame, runtimeUrl, catalog.previewHtmlFor(version));
     } catch (err) {
-      frame.srcdoc = '<!doctype html><html><body style="font-family:sans-serif;padding:24px">Preview failed to build.</body></html>';
+      setIsolatedFrame(frame, '', '<!doctype html><html><body style="font-family:sans-serif;padding:24px">Preview failed to build.</body></html>');
     }
   }
 }
@@ -1539,7 +1588,7 @@ async function openSharePayload(payload) {
     const data = await store.decodeShare(payload);
     state.share = { data };
     $('#share-title').textContent = data.title || t('untitled');
-    $('#share-frame').srcdoc = catalog.previewHtmlFor(data);
+    setIsolatedFrame($('#share-frame'), data.runtimeUrl || '', catalog.previewHtmlFor(data));
     $('#share-frame').hidden = false;
     $('#share-remix-btn').hidden = false;
     const degradedEl = $('#share-degraded');
@@ -1741,10 +1790,22 @@ function renderGalleryDetail() {
   const preview = typeof d.preview_html === 'string' && d.preview_html.trim()
     ? d.preview_html
     : catalog.previewHtmlFor(Array.isArray(d.files) ? d.files : []);
-  const key = String(d.id || '') + ':' + preview.length;
+  const explicitRuntime = d.runtime_url ? runtime.absoluteRuntimeUrl(d.runtime_url, serverBaseUrl()) : '';
+  const cacheKey = String(d.id || '') + ':' + preview.length;
+  if (!explicitRuntime && d.id && d.preview_html && !state.runtimeCache) state.runtimeCache = {};
+  if (!explicitRuntime && d.id && d.preview_html && !state.runtimeCache[cacheKey]) {
+    state.runtimeCache[cacheKey] = 'loading';
+    ensureVersionRuntime({ id: d.id, html: d.preview_html }).then((r) => {
+      state.runtimeCache[cacheKey] = r ? r.runtimeUrl : 'failed';
+      if (g.selectedId === d.id && g.detail === d) renderGalleryDetail();
+    });
+  }
+  const cached = state.runtimeCache && state.runtimeCache[cacheKey];
+  const finalRuntime = explicitRuntime || (cached && cached !== 'loading' && cached !== 'failed' ? cached : '');
+  const key = cacheKey + ':' + finalRuntime;
   if (g.detailFrameKey !== key) {
     g.detailFrameKey = key;
-    frame.srcdoc = preview;
+    setIsolatedFrame(frame, finalRuntime, preview);
   }
 }
 

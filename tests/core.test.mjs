@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as catalog from '../js/catalog.js';
 import * as llm from '../js/llm.js';
 import * as agent from '../js/agent.js';
+import * as runtime from '../js/runtime.js';
 import * as store from '../js/store.js';
 import * as messages from '../js/messages.js';
 
@@ -938,4 +939,47 @@ test('step signatures and patches isolate elapsed-time updates to one running st
   assert.equal(messages.stepPatch(done).icon, '✓');
   assert.equal(messages.stepPatch({ status: 'error' }).icon, '!');
   assert.equal(messages.stepPatch(null).className, 'trace-step pending');
+});
+
+test('runtime helpers build isolated sandbox URLs and detect opaque origins', () => {
+  const base = 'https://api.roroll.fun/api/atoms';
+  assert.equal(runtime.versionRuntimeUrl({ runtimeUrl: '/api/atoms/runtime/app_1/' }, base), 'https://api.roroll.fun/api/atoms/runtime/app_1/');
+  assert.equal(runtime.versionRuntimeUrl({ runtimeId: 'app_2' }, base), 'https://api.roroll.fun/api/atoms/runtime/app_2/');
+  assert.equal(runtime.versionRuntimeUrl({ meta: { runtime_id: 'app_3' } }, base), 'https://api.roroll.fun/api/atoms/runtime/app_3/');
+  assert.equal(runtime.versionRuntimeUrl({ files: [] }, base), '');
+  assert.equal(runtime.absoluteRuntimeUrl('https://other.example/r/', base), 'https://other.example/r/');
+  assert.equal(runtime.isIsolatedSandbox(runtime.SANDBOX_RUNTIME), true);
+  assert.equal(runtime.isIsolatedSandbox(runtime.SANDBOX_FALLBACK), false);
+});
+
+test('registerAtomsRuntime posts html/files to runtime endpoint', async () => {
+  const prevFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({ ok: true, id: 'app_9', runtime_url: '/api/atoms/runtime/app_9/', running: true }), { status: 200 });
+  };
+  try {
+    const res = await llm.registerAtomsRuntime({ baseUrl: 'https://api.roroll.fun/api/atoms', html: '<!doctype html><html></html>' });
+    assert.equal(captured.url, 'https://api.roroll.fun/api/atoms/runtime');
+    assert.equal(captured.body.html, '<!doctype html><html></html>');
+    assert.equal(res.id, 'app_9');
+    assert.equal(res.runtimeUrl, '/api/atoms/runtime/app_9/');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('appendVersion persists runtimeUrl and encodeShare carries it', async () => {
+  const project = store.createProject('demo', 'zh');
+  const v = store.appendVersion(project, {
+    files: [{ path: 'index.html', content: '<!doctype html><html></html>' }],
+    runtimeUrl: 'https://api.roroll.fun/api/atoms/runtime/app_1/',
+    runtimeId: 'app_1',
+  });
+  assert.equal(v.runtimeUrl, 'https://api.roroll.fun/api/atoms/runtime/app_1/');
+  assert.equal(v.runtimeId, 'app_1');
+  const payload = await store.decodeShare(await store.encodeShare(project, v));
+  assert.equal(payload.runtimeUrl, v.runtimeUrl);
+  assert.equal(payload.runtimeId, 'app_1');
 });
