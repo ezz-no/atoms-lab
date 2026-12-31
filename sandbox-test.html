@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atoms 沙箱测试入口</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f4ef; --card:#fffdf9; --ink:#1c1a17; --muted:#6a645c; --line:rgba(28,26,23,.14); --accent:#e2542c; --ok:#1f7a4d; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121418; --card:#1b1e24; --ink:#f1f3f7; --muted:#a2a9b6; --line:rgba(255,255,255,.14); --accent:#ff7a45; --ok:#5bd08d; --bad:#ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:28px 18px 60px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  p.sub { margin:0 0 20px; color:var(--muted); font-size:13px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:14px; }
+  h2 { font-size:14px; margin:0 0 10px; letter-spacing:.02em; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { display:flex; gap:10px; align-items:flex-start; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  li:last-child { border-bottom:0; }
+  .tag { flex:none; min-width:44px; text-align:center; border-radius:6px; padding:1px 6px; font-size:12px; font-weight:600; border:1px solid var(--line); }
+  .tag.ok { color:var(--ok); border-color:currentColor; }
+  .tag.bad { color:var(--bad); border-color:currentColor; }
+  .tag.run { color:var(--accent); border-color:currentColor; }
+  code, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; word-break:break-all; }
+  iframe { width:100%; height:360px; border:1px solid var(--line); border-radius:12px; background:#fff; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:9px; padding:8px 12px; font-size:13px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  pre { margin:8px 0 0; padding:10px; border-radius:10px; background:rgba(127,127,127,.12); overflow:auto; max-height:220px; font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Atoms 沙箱测试入口</h1>
+  <p class="sub">非公开测试页（不在导航中展示）。验证每应用独立后端容器运行态、opaque origin iframe 与服务端 KV 持久化。</p>
+
+  <section>
+    <h2>实时检查</h2>
+    <ul id="checks">
+      <li><span class="tag run">等待</span><span>初始化…</span></li>
+    </ul>
+    <div class="row">
+      <button type="button" id="reload-app">刷新 iframe</button>
+      <button type="button" id="read-kv">读取服务端 KV</button>
+      <button type="button" class="primary" id="run-again">重新运行检查</button>
+    </div>
+    <p class="sub" style="margin:10px 0 0">运行态地址：<a id="runtime-link" class="mono" href="#" target="_blank" rel="noopener">—</a></p>
+  </section>
+
+  <section>
+    <h2>沙箱内应用</h2>
+    <iframe id="sandbox-frame" title="Atoms sandbox trial app" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+  </section>
+
+  <section>
+    <h2>服务端 KV 快照（/__atoms/kv）</h2>
+    <pre id="kv-view">尚未读取</pre>
+  </section>
+
+  <section>
+    <h2>运行记录</h2>
+    <pre id="log">—</pre>
+  </section>
+</main>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var API = (params.get('api') || 'https://api.roroll.fun/api/atoms').replace(/\/+$/, '');
+  var APP_ID = params.get('id') || 'trial_sandbox_counter';
+  var frame = document.getElementById('sandbox-frame');
+  var checksEl = document.getElementById('checks');
+  var logEl = document.getElementById('log');
+  var kvEl = document.getElementById('kv-view');
+  var linkEl = document.getElementById('runtime-link');
+  var records = [];
+  var runtimeUrl = '';
+
+  var sampleApp = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>沙箱计数器</title><style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;background:#fffaf3;color:#2b2620;display:grid;place-items:center;min-height:100vh}'
+    + '.box{text-align:center;padding:24px}.n{font-size:56px;font-weight:800;color:#e2542c;line-height:1}button{margin-top:14px;border:0;border-radius:12px;background:#e2542c;color:#fff;font-size:18px;padding:12px 26px;cursor:pointer}'
+    + 'p{color:#7a6f62;font-size:13px;margin-top:14px}</style></head><body><div class="box">'
+    + '<div class="n" id="n">0</div><button id="inc" type="button">+1</button><p>localStorage 由沙箱垫片写入服务端 /data/kv.json</p></div><script>'
+    + 'var KEY="trial_counter_v1";var n=parseInt(localStorage.getItem(KEY)||"0",10)||0;var el=document.getElementById("n");function draw(){el.textContent=String(n);}draw();'
+    + 'document.getElementById("inc").addEventListener("click",function(){n+=1;localStorage.setItem(KEY,String(n));draw();});'
+    + '</script></body></html>';
+
+  function stamp() {
+    var d = new Date();
+    function p(x) { return String(x).padStart(2, '0'); }
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function record(kind, text) {
+    records.push(stamp() + ' [' + kind + '] ' + text);
+    logEl.textContent = records.join('\n');
+  }
+  function renderChecks(list) {
+    checksEl.innerHTML = list.map(function (c) {
+      return '<li><span class="tag ' + c.state + '">' + c.label + '</span><span>' + c.text + '</span></li>';
+    }).join('');
+  }
+
+  async function readKV() {
+    if (!runtimeUrl) return null;
+    var res = await fetch(runtimeUrl.replace(/\/$/, '') + '/__atoms/kv', { cache: 'no-store' });
+    var data = await res.json();
+    kvEl.textContent = JSON.stringify(data, null, 2);
+    return data;
+  }
+
+  async function run() {
+    records = [];
+    record('run', '开始检查 ' + APP_ID + ' → ' + API);
+    var checks = [];
+    try {
+      var res = await fetch(API + '/runtime', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: APP_ID, html: sampleApp }),
+      });
+      var data = await res.json();
+      if (!res.ok || !data.runtime_url) throw new Error((data && data.error && (data.error.message || data.error.code)) || ('HTTP ' + res.status));
+      runtimeUrl = new URL(data.runtime_url, API).toString();
+      linkEl.href = runtimeUrl;
+      linkEl.textContent = runtimeUrl;
+      checks.push({ state: 'ok', label: '通过', text: '容器运行态已注册：' + runtimeUrl });
+      record('ok', 'POST /runtime → ' + runtimeUrl + '（running=' + !!data.running + '）');
+
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups');
+      frame.removeAttribute('srcdoc');
+      frame.src = runtimeUrl;
+      checks.push({ state: 'ok', label: '通过', text: 'iframe 使用独立沙箱地址，sandbox 不含 allow-same-origin' });
+      record('ok', 'iframe.src = ' + runtimeUrl);
+
+      var htmlRes = await fetch(runtimeUrl, { cache: 'no-store' });
+      var htmlText = await htmlRes.text();
+      var hasShim = htmlText.indexOf('__atoms/kv') >= 0 && htmlText.indexOf("Object.defineProperty(window,'localStorage'") >= 0;
+      checks.push({ state: htmlRes.ok && hasShim ? 'ok' : 'bad', label: htmlRes.ok && hasShim ? '通过' : '失败',
+        text: '沙箱 HTML 正常返回' + (hasShim ? '，并注入 localStorage → /__atoms/kv 垫片' : '，但未发现 KV 垫片') });
+      record(htmlRes.ok ? 'ok' : 'bad', 'GET runtime HTML → HTTP ' + htmlRes.status + '，垫片=' + hasShim);
+
+      var kvRes = await fetch(runtimeUrl.replace(/\/$/, '') + '/__atoms/kv', { cache: 'no-store' });
+      var kv = await kvRes.json();
+      checks.push({ state: kvRes.ok ? 'ok' : 'bad', label: kvRes.ok ? '通过' : '失败', text: '服务端 KV 可读取：' + JSON.stringify(kv) });
+      record(kvRes.ok ? 'ok' : 'bad', 'GET /__atoms/kv → HTTP ' + kvRes.status + ' ' + JSON.stringify(kv));
+      kvEl.textContent = JSON.stringify(kv, null, 2);
+    } catch (err) {
+      checks.push({ state: 'bad', label: '失败', text: '注册或加载失败：' + String((err && err.message) || err) });
+      record('bad', 'ERROR ' + String((err && err.message) || err));
+    }
+    renderChecks(checks);
+  }
+
+  document.getElementById('reload-app').addEventListener('click', function () {
+    if (!runtimeUrl) return;
+    frame.src = runtimeUrl + (runtimeUrl.indexOf('?') >= 0 ? '&' : '?') + 'r=' + Date.now();
+    record('info', '刷新 iframe（数据应从服务端 KV 恢复）');
+  });
+  document.getElementById('read-kv').addEventListener('click', function () {
+    readKV().then(function (kv) { record('info', '读取 KV：' + JSON.stringify(kv)); }).catch(function (e) { record('bad', '读取 KV 失败：' + e); });
+  });
+  document.getElementById('run-again').addEventListener('click', run);
+  run();
+})();
+</script>
+</body>
+</html>

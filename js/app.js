@@ -535,6 +535,17 @@ function routeFromHash() {
     return;
   }
   state.share = null;
+  if (hash.startsWith('#app=')) {
+    const appId = decodeURIComponent(hash.slice(5));
+    if (appId) {
+      state.currentId = null;
+      state.gallery.open = true;
+      renderAll();
+      if (!state.gallery.loaded) loadGallery({ reset: true }).then(() => openGalleryApp(appId));
+      else openGalleryApp(appId);
+      return;
+    }
+  }
   if (hash === '#gallery') {
     state.currentId = null;
     state.gallery.open = true;
@@ -613,19 +624,22 @@ function ensureProjectHistory(project) {
   return hist;
 }
 
-async function ensureVersionRuntime({ id, html, files, baseUrl }) {
+async function ensureVersionRuntime({ id, version, html, files, baseUrl }) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 5000);
+  const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
     const res = await llm.registerAtomsRuntime({
       baseUrl: baseUrl || serverBaseUrl(),
+      id,
+      version,
       html,
       files,
       signal: ctrl.signal,
     });
+    const base = serverBaseUrl();
     return {
       runtimeId: res.id || id || '',
-      runtimeUrl: runtime.absoluteRuntimeUrl(res.runtimeUrl, serverBaseUrl()),
+      runtimeUrl: runtime.withRuntimeVersion(runtime.absoluteRuntimeUrl(res.runtimeUrl, base), version),
     };
   } catch (e) {
     return null;
@@ -772,7 +786,11 @@ async function runGeneration(project, prompt, opts) {
       : await agent.runAgent(runArgs);
 
     const serverRuntime = useServer
-      ? await ensureVersionRuntime({ id: res.taskId, html: res.previewHtml })
+      ? await ensureVersionRuntime({
+        id: runtime.projectRuntimeId(project.id),
+        version: res.taskId || ('v' + Date.now()),
+        html: res.previewHtml,
+      })
       : null;
 
     const validation = (res.validation && typeof res.validation === 'object' && Array.isArray(res.validation.checks))
@@ -1100,7 +1118,7 @@ function versionRuntimeUrl(version) {
   return runtime.versionRuntimeUrl(version, serverBaseUrl());
 }
 
-function setIsolatedFrame(frame, runtimeUrl, html) {
+function setIsolatedFrame(frame, runtimeUrl, html, scope) {
   if (!frame) return false;
   if (runtimeUrl) {
     frame.removeAttribute('srcdoc');
@@ -1110,7 +1128,7 @@ function setIsolatedFrame(frame, runtimeUrl, html) {
   }
   frame.removeAttribute('src');
   frame.setAttribute('sandbox', runtime.SANDBOX_FALLBACK);
-  frame.srcdoc = html;
+  frame.srcdoc = runtime.namespacedPreviewHtml(html, scope);
   return false;
 }
 
@@ -1136,7 +1154,7 @@ function renderPreview(project, version) {
     state.previewKey = version.id;
     state.previewRuntime = runtimeUrl;
     try {
-      setIsolatedFrame(frame, runtimeUrl, catalog.previewHtmlFor(version));
+      setIsolatedFrame(frame, runtimeUrl, catalog.previewHtmlFor(version), 'p:' + project.id);
     } catch (err) {
       setIsolatedFrame(frame, '', '<!doctype html><html><body style="font-family:sans-serif;padding:24px">Preview failed to build.</body></html>');
     }
@@ -1588,7 +1606,7 @@ async function openSharePayload(payload) {
     const data = await store.decodeShare(payload);
     state.share = { data };
     $('#share-title').textContent = data.title || t('untitled');
-    setIsolatedFrame($('#share-frame'), data.runtimeUrl || '', catalog.previewHtmlFor(data));
+    setIsolatedFrame($('#share-frame'), data.runtimeUrl || '', catalog.previewHtmlFor(data), 's:' + runtime.hashScope(payload));
     $('#share-frame').hidden = false;
     $('#share-remix-btn').hidden = false;
     const degradedEl = $('#share-degraded');
@@ -1648,6 +1666,25 @@ function timeMs(value) {
   return Number.isFinite(n) ? n : 0;
 }
 
+function isTransientError(err) {
+  const code = err && err.code;
+  return code === 'network' || code === 'timeout' || code === 'rate_limited' || code === 'internal' || code === 'busy';
+}
+
+async function withTransientRetry(fn, attempts = 3, baseDelayMs = 600) {
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientError(err) || i === attempts - 1) throw err;
+      await sleep(baseDelayMs * (i + 1));
+    }
+  }
+  throw lastErr;
+}
+
 function openGallery() {
   state.currentId = null;
   state.share = null;
@@ -1676,11 +1713,11 @@ async function loadGallery({ reset = false } = {}) {
   g.loading = true;
   renderGallery();
   try {
-    const out = await llm.listAtomsApps({
+    const out = await withTransientRetry(() => llm.listAtomsApps({
       baseUrl: serverBaseUrl(),
       limit: g.limit,
       offset: g.offset,
-    });
+    }));
     const incoming = Array.isArray(out.apps) ? out.apps : [];
     g.items = reset ? incoming : g.items.concat(incoming);
     g.total = Number.isFinite(out.total) ? out.total : g.items.length;
@@ -1795,7 +1832,7 @@ function renderGalleryDetail() {
   if (!explicitRuntime && d.id && d.preview_html && !state.runtimeCache) state.runtimeCache = {};
   if (!explicitRuntime && d.id && d.preview_html && !state.runtimeCache[cacheKey]) {
     state.runtimeCache[cacheKey] = 'loading';
-    ensureVersionRuntime({ id: d.id, html: d.preview_html }).then((r) => {
+    ensureVersionRuntime({ id: 'pub_' + String(d.id).replace(/[^A-Za-z0-9_-]/g, ''), html: d.preview_html }).then((r) => {
       state.runtimeCache[cacheKey] = r ? r.runtimeUrl : 'failed';
       if (g.selectedId === d.id && g.detail === d) renderGalleryDetail();
     });
@@ -1805,7 +1842,7 @@ function renderGalleryDetail() {
   const key = cacheKey + ':' + finalRuntime;
   if (g.detailFrameKey !== key) {
     g.detailFrameKey = key;
-    setIsolatedFrame(frame, finalRuntime, preview);
+    setIsolatedFrame(frame, finalRuntime, preview, 'g:' + d.id);
   }
 }
 
@@ -1855,7 +1892,7 @@ async function openGalleryApp(id) {
   g.detailFrameKey = '';
   renderGallery();
   try {
-    const detail = await llm.getAtomsApp({ baseUrl: serverBaseUrl(), id });
+    const detail = await withTransientRetry(() => llm.getAtomsApp({ baseUrl: serverBaseUrl(), id }));
     if (g.selectedId !== id) return;
     g.detail = detail;
   } catch (err) {

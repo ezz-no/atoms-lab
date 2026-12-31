@@ -983,3 +983,48 @@ test('appendVersion persists runtimeUrl and encodeShare carries it', async () =>
   assert.equal(payload.runtimeUrl, v.runtimeUrl);
   assert.equal(payload.runtimeId, 'app_1');
 });
+
+test('runtime helpers resolve versioned runtime URLs and stable project ids', () => {
+  assert.equal(runtime.withRuntimeVersion('/api/atoms/runtime/proj_p1/', 'task-42'), '/api/atoms/runtime/proj_p1/?v=task-42');
+  assert.equal(runtime.withRuntimeVersion('/api/atoms/runtime/proj_p1/?x=1', 'task-42'), '/api/atoms/runtime/proj_p1/?x=1&v=task-42');
+  assert.equal(runtime.withRuntimeVersion('/api/atoms/runtime/proj_p1/?v=already', 'task-42'), '/api/atoms/runtime/proj_p1/?v=already');
+  assert.equal(runtime.withRuntimeVersion('', 'task-42'), '');
+  assert.equal(runtime.projectRuntimeId('p_abc-123'), 'proj_p_abc-123');
+  assert.equal(runtime.projectRuntimeId('p/weird id'), 'proj_pweirdid');
+  assert.equal(runtime.projectRuntimeId(''), 'proj_default');
+});
+
+test('namespacedPreviewHtml isolates localStorage keys for srcdoc fallback apps', () => {
+  const html = '<!doctype html><html><head><title>t</title></head><body><script>localStorage.getItem("k")</script></body></html>';
+  const out = runtime.namespacedPreviewHtml(html, 'p:proj1');
+  assert.ok(out.indexOf('__atoms_ns_v1__') > 0);
+  assert.ok(out.indexOf('"p:proj1:"') > 0);
+  assert.ok(out.indexOf('__atoms_ns_v1__') < out.indexOf('<script>localStorage.getItem'));
+  assert.equal(runtime.namespacedPreviewHtml(out, 'p:proj1'), out);
+  assert.equal(runtime.namespacedPreviewHtml(html, ''), html);
+  const noHead = runtime.namespacedPreviewHtml('<div>x</div>', 's:abc');
+  assert.ok(noHead.startsWith('<script>/*__atoms_ns_v1__*/'));
+});
+
+test('registerAtomsRuntime forwards stable id and snapshot version', async () => {
+  const prevFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({ ok: true, id: 'proj_p_1', runtime_url: '/api/atoms/runtime/proj_p_1/', running: true }), { status: 200 });
+  };
+  try {
+    const res = await llm.registerAtomsRuntime({
+      baseUrl: 'https://api.roroll.fun/api/atoms',
+      id: 'proj_p_1',
+      version: 'task_9',
+      html: '<!doctype html><html></html>',
+    });
+    assert.equal(captured.url, 'https://api.roroll.fun/api/atoms/runtime');
+    assert.equal(captured.body.id, 'proj_p_1');
+    assert.equal(captured.body.version, 'task_9');
+    assert.equal(res.id, 'proj_p_1');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});

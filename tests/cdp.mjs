@@ -544,9 +544,13 @@ document.getElementById('runtime-marker').dataset.saved = localStorage.getItem('
       const d = document.querySelector('#preview-frame').contentDocument;
       d.querySelector('#new-text').value = 'E2E 新任务';
       d.querySelector('#add-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      return { items: d.querySelectorAll('.item').length, stored: localStorage.getItem('atomslab:app:mock-e2e') || '' };
+      const stored = Object.keys(localStorage)
+        .filter((k) => k.indexOf('atomslab:app:mock-e2e') >= 0)
+        .map((k) => localStorage.getItem(k) || '')
+        .join('');
+      return { items: d.querySelectorAll('.item').length, stored, scoped: Object.keys(localStorage).some((k) => /^p:.+:atomslab:app:mock-e2e$/.test(k)) };
     })()`);
-    check(added.items === 4 && added.stored.includes('E2E 新任务'), 'generated app CRUD + localStorage', added.items);
+    check(added.items === 4 && added.stored.includes('E2E 新任务') && added.scoped, 'generated app CRUD + namespaced localStorage', added);
     await evalJs(`document.querySelector('#reload-btn').click(); true`);
     await sleep(350);
     check(await evalJs(`document.querySelector('#preview-frame').contentDocument.querySelectorAll('.item').length`) === 4, 'data survives preview reload');
@@ -602,9 +606,10 @@ document.getElementById('runtime-marker').dataset.saved = localStorage.getItem('
     await cdp.send('Page.navigate', { url: shareUrl }, sid);
     await waitUntilExpr(`(() => {
       const f = document.querySelector('#share-frame');
-      return !document.querySelector('#share-view').hidden && f && f.srcdoc.length > 1000 && f.contentDocument.querySelectorAll('.item').length === 4;
+      return !document.querySelector('#share-view').hidden && f && f.srcdoc.length > 1000 && f.contentDocument.querySelectorAll('.item').length >= 3;
     })()`, 'share view loaded');
-    check(true, 'shared app renders with its data');
+    const shareItems = await evalJs(`document.querySelector('#share-frame').contentDocument.querySelectorAll('.item').length`);
+    check(shareItems === 3, 'shared app renders isolated default data (no workspace data leak)', shareItems);
     await evalJs(`document.querySelector('#share-remix-btn').click(); true`);
     await waitUntil(() => document.querySelector('#share-view').hidden && !document.querySelector('#workspace').hidden, 'remix created');
     check(await evalJs(`document.querySelectorAll('#project-list .project-item').length`) === 2, 'remix creates second project');
@@ -1132,7 +1137,9 @@ document.getElementById('runtime-marker').dataset.saved = localStorage.getItem('
     })()`);
     check(/\/api\/atoms\/runtime\//.test(runtimeFrame.src) && !/allow-same-origin/.test(runtimeFrame.sandbox) && runtimeFrame.srcdocLen === 0,
       'iframe uses isolated sandbox src without allow-same-origin', runtimeFrame);
-    const rid = runtimeFrame.src.split('/api/atoms/runtime/')[1].replace(/\/$/, '');
+    const runtimeUrlObj = new URL(runtimeFrame.src);
+    const rid = runtimeUrlObj.pathname.split('/api/atoms/runtime/')[1].replace(/\/$/, '');
+    check(!!rid && /^proj_/.test(rid) && !!runtimeUrlObj.searchParams.get('v'), 'runtime URL uses stable project id and version snapshot', runtimeFrame.src);
     const kvUrl = `http://127.0.0.1:${mockPort}/api/atoms/runtime/${rid}/__atoms/kv`;
     const setRes = await fetch(kvUrl, {
       method: 'POST',

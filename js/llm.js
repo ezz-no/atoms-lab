@@ -322,9 +322,11 @@ export async function getAtomsApp({ baseUrl, id, signal } = {}) {
   return app;
 }
 
-export async function registerAtomsRuntime({ baseUrl, html, files, signal } = {}) {
+export async function registerAtomsRuntime({ baseUrl, id, version, html, files, signal } = {}) {
   const base = normalizeAtomsBase(baseUrl);
   const body = {};
+  if (id) body.id = String(id);
+  if (version) body.version = String(version);
   if (typeof html === 'string' && html.trim()) body.html = html;
   if (Array.isArray(files) && files.length) body.files = files;
   if (!body.html && !body.files) throw makeAtomsError('invalid_request', 400, 'html or files required');
