@@ -152,10 +152,10 @@ flowchart LR
 
 | 组件 | 职责 |
 | --- | --- |
-| `deploy/atoms-sandbox/` | scratch 镜像、UID 65534、仅监听 `/data/app.sock`；注入 `localStorage` 垫片（同步读内存、写 `/__atoms/kv`） |
-| `deploy/atoms-sandboxd/` | 按 `app_id` 拉起/重建/停止容器，30 分钟空闲回收（保留卷）、最多 24 个活跃容器；root-only Unix socket，无新密钥 |
-| `deploy/atoms-runtime-api/` | `POST /api/atoms/runtime` 注册并返回 `runtime_url`；`GET/POST /api/atoms/runtime/:id/...` 反代容器 socket；nginx 前缀路由 |
-| `atoms-lab/js/runtime.js` + `js/app.js` | 有 `runtimeUrl` 时 iframe 改 `src` 并移除 `allow-same-origin`；服务端沙箱不可用时降级 `srcdoc` |
+| `deploy/atoms-sandbox/` | scratch 镜像、UID 65534、仅监听 `/data/app.sock`；注入 `localStorage` 垫片（同步读内存、写 `/__atoms/kv`）；支持 `?v=<version>` 读取不可变版本快照 |
+| `deploy/atoms-sandboxd/` | 按 `app_id` 拉起/重建/停止容器，30 分钟空闲回收（保留卷）、最多 64 个活跃容器；写入版本快照 `v_<version>.html`；提供 `/apps/:id/start` 重新拉起已停容器；root-only Unix socket，无新密钥 |
+| `deploy/atoms-runtime-api/` | `POST /api/atoms/runtime`（可带 `id` / `version`）注册并返回 `runtime_url`；`GET/POST /api/atoms/runtime/:id/...` 反代容器 socket，容器空闲被回收时自动拉起；nginx 前缀路由 |
+| `atoms-lab/js/runtime.js` + `js/app.js` | 工作区按项目稳定 id（`proj_<projectId>`）+ 版本快照 `?v=<taskId>` 共享同一 KV；作品广场用 `pub_<appId>` 稳定容器；有 `runtimeUrl` 时 iframe 改 `src` 并移除 `allow-same-origin`，降级 `srcdoc` 时注入按项目/作品/分享隔离的 localStorage 命名空间垫片（兼容迁移旧裸 key） |
 
 **容器硬约束**：`--network=none`、`--read-only`、`--cap-drop=ALL`、`--security-opt=no-new-privileges`、`--memory=192m --memory-swap=192m --cpus=0.25 --pids-limit=64`、`--user=65534:65534`；仅 bind-mount 每应用 `/data` 目录与 Unix socket，无宿主端口映射。`app_id` 仅允许 `[A-Za-z0-9_-]{1,64}`；opaque origin 的 `Origin: null` 请求通过 CORS `*` 放行 KV（无凭据）。
 
@@ -247,7 +247,7 @@ Agent 事件（`model-start / model-end / tool-start / tool-end`）直接投影�
 - **并行工具执行**：同一轮多个 `tool_calls` 串行执行，没有并发与依赖调度。
 - **网络重试**：单次请求失败（超时 / 5xx / 限流）直接失败，不自动重试或退避。
 - **非 tool-calling 模型降级**：不支持 `tools` 的模型会直接报错，没有旧 JSON 协议兼容分支。
-- **BYOK 本地运行态隔离**：BYOK 模式产物在浏览器本地以 `srcdoc` 降级预览（同源）；独立后端容器沙箱仅覆盖默认服务端模式与作品广场Gallery。
+- **BYOK 本地运行态隔离**：BYOK 模式产物在浏览器本地以 `srcdoc` 降级预览（同源但按项目命名空间隔离 localStorage）；独立后端容器沙箱仅覆盖默认服务端模式与作品广场 Gallery。
 - **持久化与协作**：工作区只存 `localStorage`（约 5MB），没有 IndexedDB、云端同步、多人会话或跨会话长期记忆。
 - **计划 / 子 Agent / 检索**：没有独立 plan 工具、子任务拆分、长期记忆或 RAG。
 - **提示注入防护**：system 里直接塞入已有文件内容，未做不可信内容清洗或隔离。
@@ -282,8 +282,9 @@ Agent 事件（`model-start / model-end / tool-start / tool-end`）直接投影�
 - 纯前端分享链接（gzip + base64url，超长自动降级并提示）、Remix、单文件 HTML 导出（优先 `preview_html`）、JSON 备份导入导出
 - 配额与存储降级：`localStorage` 写满逐级剥离 / 裁剪并提示；服务端配额 / 限流错误给出可读原因
 - 响应式：桌面三栏 / 移动抽屉 + Chat·Preview 切换；亮暗主题；中英双语界面
-- 每应用独立执行沙箱：容器 + `atoms-sandboxd` + `atoms-runtime-api` + 前端 opaque origin iframe，按 app 隔离 KV 持久化
-- 自动化：35 组 `atoms-lab` Node 单测 + `deploy/atoms-sandbox` / `deploy/atoms-runtime-api` Go 单测 + 无头 Chrome E2E（含 10h 隔离运行态场景）
+- 每应用独立执行沙箱：容器 + `atoms-sandboxd` + `atoms-runtime-api` + 前端 opaque origin iframe，按 app 隔离 KV 持久化；同项目跨版本共享同一 KV，不同项目/作品互相隔离
+- 版本快照：每轮生成写入 `v_<taskId>.html`，切回历史版本 iframe 仍加载对应快照；`srcdoc` 降级路径按项目命名空间隔离，避免同源 localStorage 串数据
+- 自动化：38 组 `atoms-lab` Node 单测 + `deploy/atoms-sandbox` / `deploy/atoms-runtime-api` Go 单测 + 无头 Chrome E2E（含 10h 隔离运行态场景）
 
 ### 5.2 已知边界（未做 / 取舍）
 
@@ -291,8 +292,8 @@ Agent 事件（`model-start / model-end / tool-start / tool-end`）直接投影�
 - **不支持流式输出**，任务执行期间只有阶段 / 轮次 / 耗时进度；服务端模式下校验由服务端完成，前端只做结构等兜底检查
 - 工具调用轨迹不跨轮重放，历史只保留最近 12 条文字消息；无 token 预算统计 / 上下文压缩；单轮工具串行执行，写文件只能整文件覆盖
 - 服务端生成期验证只覆盖静态/加载期报错（`RunVerify` + 最终复检）；运行态容器不捕获交互期业务异常并回喂模型
-- BYOK 本地模式仍以同源 `srcdoc` 预览，不享有独立后端容器沙箱
-- 独立沙箱无按用户配额与完整控制面（start/stop/reset/logs API 尚在管理器内部），仅按 IP 限流与全局 24 容器上限
+- BYOK 本地模式仍以同源 `srcdoc` 预览（localStorage 按项目命名空间隔离），不享有独立后端容器沙箱
+- 独立沙箱无按用户配额与完整控制面（reset/stop 仅在管理器内部），仅按 IP 限流与全局 64 容器上限；空闲容器自动回收后按需拉起
 - 没有账号与云端同步：数据在当前浏览器；跨设备通过分享链接或 JSON 备份迁移
 - 分享链接 gzip 后仍需数 KB 级 URL；版本存储占 localStorage（约 5MB 上限），未做自动压缩 / 清理
 - 未实现多人协作、素材上传、zip 导出
@@ -366,11 +367,30 @@ npm test
 
 ![浏览器真实生成工作台](docs/quit-smoking-workspace.png)
 
-### 6.4 独立沙箱线上实测
+### 6.4 新版沙箱运行记录
 
-- `POST https://api.roroll.fun/api/atoms/runtime` 注册 `app_live_smoke` → `200 {"ok":true,"runtime_url":"/api/atoms/runtime/app_live_smoke/","running":true}`
-- `GET /api/atoms/runtime/app_live_smoke/` 返回注入 KV 垫片的 HTML；`POST /__atoms/kv`（`Origin: null`）写入 `{"smoke":"ok"}`，`GET` 读回一致
-- 容器实测参数：`net=none ro=true user=65534:65534 cap=[ALL] mem=201326592 cpus=250000000`
+记录时间：2026-12-31 18:19–18:33 CST（`atoms-sandbox:latest` 镜像 `ce93f312d624`；`atoms-sandboxd` / `atoms-runtime-api` 已重启为新版；`ezzno` 已重建为含新提示词版本）。
+
+| 检查项 | 操作 | 结果 |
+| --- | --- | --- |
+| 作品广场连续加载 | 无头 Chrome 依次点开 5 个作品 | 5/5 成功；iframe `src` 均为 `.../api/atoms/runtime/pub_<appId>/`，无 `allow-same-origin`，`srcdoc` 为空 |
+| 容器复用 | 再次打开同一作品 | `src` 仍为 `pub_02434f7a-bb7e-4de3-a4b1-f3ca88ceb3be`，不新建容器 |
+| 版本快照共享 KV | 同 id 注册 `snapA` / `snapB` | `?v=snapA` 返回 `SNAP_A`，`?v=snapB` 返回 `SNAP_B`；两版本读写同一 KV `{"k":"v"}` |
+| 空闲回收后自动拉起 | `docker rm -f atoms-sb-proj_trial_v1` 后再 GET | `200` 返回 `SNAP_A`，KV 仍为 `{"k":"v"}`，容器自动重建 |
+| 旧运行态地址恢复 | 回收后访问 `app_64340699427b8b3a` | 由 `503` 恢复为 `200`（46906B） |
+| 非公开测试入口 | 打开 `sandbox-test.html`，进应用点 `+1` 两次并刷新 | 检查项 4/4 通过；计数 `0 → 2 →` 刷新后仍为 `2`；服务端 KV 快照 `{"trial_counter_v1":"2"}` |
+| 容器隔离参数 | `docker inspect` | `net=none ro=true user=65534:65534 cap=[ALL] mem=201326592 cpus=250000000 pids=64 ports={}` |
+
+### 6.5 非公开测试入口与预览链接
+
+- **非公开测试入口**（未在导航中展示，不在作品广场列表）：`https://ezz-no.github.io/atoms-lab/sandbox-test.html`
+  - 页面自动注册 `trial_sandbox_counter` 容器、加载 opaque origin iframe，并实时展示检查项、服务端 KV 快照与运行记录。
+- **深链预览**：`https://ezz-no.github.io/atoms-lab/#app=<serverAppId>`，直接打开指定作品详情与隔离运行态。
+  - 示例（2048）：`https://ezz-no.github.io/atoms-lab/#app=02434f7a-bb7e-4de3-a4b1-f3ca88ceb3be`
+- **运行态预览链接**（容器空闲 30 分钟后自动回收，再次访问自动拉起并保留 `/data/kv.json`）：
+  - 测试计数器：`https://api.roroll.fun/api/atoms/runtime/trial_sandbox_counter/`
+  - 作品广场 2048：`https://api.roroll.fun/api/atoms/runtime/pub_02434f7a-bb7e-4de3-a4b1-f3ca88ceb3be/`
+  - 作品广场习惯追踪：`https://api.roroll.fun/api/atoms/runtime/pub_48ddd02c-b015-4a46-88a8-798b0264a658/`
 
 ---
 

@@ -94,7 +94,7 @@ flowchart LR
 | **默认 Atoms 服务端匿名接口** | 评估者无需提供 API Key，打开即用；服务端智能体完成生成、校验并返回自包含 `preview_html`，任何浏览器都能直接预览 | 依赖 `api.roroll.fun` 在线与配额；匿名接口有频率 / 每日上限，超限映射为中文错误并建议改用 BYOK |
 | **BYOK 作为兜底** | 自带 Key 时可在浏览器内复用同一套最小工具调用 Agent；OpenCode 代理 `https://api.roroll.fun/opencode` 补 CORS 头，模型池覆盖 DeepSeek / GLM / Kimi / MiniMax 等 | 浏览器直连受服务商 CORS 与速率限制影响；需要支持 `tools` / `tool_calls` 的模型；最多 8 轮、单次 180s 超时 |
 | **`preview_html` 贯通** | 服务端返回的自包含 HTML 直接作为预览、导出与分享的唯一产物；没有 `preview_html` 时才回退到三文件内联 | 服务端校验由服务端完成，前端跳过 `new Function` 语法检查；`preview_html` 可能较大并占用 localStorage / 分享长度 |
-| **每应用独立后端容器沙箱** | 应用代码与状态不在工作台源下执行；每应用一容器、无外网出口、资源限额、按 app_id 隔离 KV | 依赖北京机 Docker daemon 与 `atoms-sandboxd` / `atoms-runtime-api`；空闲 30 分钟回收容器（保留卷） |
+| **每应用独立后端容器沙箱** | 应用代码与状态不在工作台源下执行；每应用一容器、无外网出口、资源限额、按 app_id 隔离 KV；同项目跨版本共享同一 KV（版本快照 `?v=`） | 依赖北京机 Docker daemon 与 `atoms-sandboxd` / `atoms-runtime-api`；空闲 30 分钟回收容器（保留卷，再次访问自动拉起） |
 | **API Key 仅存 localStorage（仅 BYOK）** | 服务端模式不需要 Key；BYOK 的 Key 只发往用户自己填的端点 | 浏览器直连适合个人 Demo；公开给陌生人使用时，应加一层服务端代理 / 配额 |
 | **生成物约束为 `index.html` / `styles.css` / `app.js`** | 预览、导出、分享、校验共用同一条管线；纯原生无构建 | 不支持 npm 依赖与前端框架；换来完全可控、可离线打开的产物 |
 | **opaque origin 沙箱 iframe + `srcdoc` 降级** | 服务端生成物运行在独立容器 URL 下（无 `allow-same-origin`），`localStorage` 垫片把状态落到服务端 KV；沙箱不可用时才降级到同源 `srcdoc` | 降级预览的数据只保存在当前浏览器，不与容器共享 |
@@ -231,6 +231,8 @@ python3 -m http.server 8787
 ```bash
 npm test   # Node 单元测试（目录、供应商预设、Agent 工具循环、请求构造、产物校验/内联、无确定性生成器）
 ```
+
+非公开沙箱测试入口（未在导航展示）：`https://ezz-no.github.io/atoms-lab/sandbox-test.html`；深链预览：`https://ezz-no.github.io/atoms-lab/#app=<serverAppId>`。
 
 浏览器 E2E（需要本机 Chrome，使用本地 mock 模型端点，不消耗真实额度）：
 
