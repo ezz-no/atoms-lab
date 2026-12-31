@@ -380,6 +380,7 @@ npm test
 | 旧运行态地址恢复 | 回收后访问 `app_64340699427b8b3a` | 由 `503` 恢复为 `200`（46906B） |
 | 非公开测试入口 | 打开 `sandbox-test.html`，进应用点 `+1` 两次并刷新 | 检查项 4/4 通过；计数 `0 → 2 →` 刷新后仍为 `2`；服务端 KV 快照 `{"trial_counter_v1":"2"}` |
 | 容器隔离参数 | `docker inspect` | `net=none ro=true user=65534:65534 cap=[ALL] mem=201326592 cpus=250000000 pids=64 ports={}` |
+| 真实生成链路（线上 UI） | 打开线上站点点选模板生成一个应用 | 完成后 iframe `src` 为 `.../api/atoms/runtime/proj_p_0139f44ugxcm/?v=dc264ed1-cd68-44aa-a301-32423498dfb1`；`POST /runtime` 200，`GET` 快照 200 |
 
 ### 6.5 非公开测试入口与预览链接
 
