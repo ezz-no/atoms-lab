@@ -44,7 +44,7 @@
 | 智能体驱动代码生成 | 最小多轮工具调用 Agent：`write_file` / `delete_file` / `validate_app` 三个工具循环 |
 | 可视化网页展示 | 右侧 iframe 加载每应用独立后端沙箱 URL（opaque origin，无 `allow-same-origin`）；多文件代码视图；版本历史 |
 | 真实交互 | 描述需求 → Agent 生成/修改 → 验证 → 预览 → 追问迭代，全程可操作 |
-| 数据持久化 | 项目、版本、对话、Agent 历史、设置全部存 `localStorage`；生成应用自身数据也持久化在 iframe 内 |
+| 数据持久化 | 项目、版本、对话、Agent 历史、设置全部存 `localStorage`；生成应用自身数据经沙箱 `localStorage` 垫片持久化到对应容器的 `/data/kv.json`（BYOK 降级预览为本机 `localStorage`） |
 | 基本使用流程 | 默认服务端模式免 Key：描述/模板 → 提交任务并轮询进度 → 预览 `preview_html` → 迭代 → 版本回退；可切 BYOK |
 | 至少一个延展能力 | 分享链接（gzip + base64url 编码进 URL hash）、Remix、版本历史、单文件 HTML 导出、JSON 备份、双语 / 亮暗主题 / 移动端 |
 | 可测试在线链接 | https://ezz-no.github.io/atoms-lab/ （无需注册） |
